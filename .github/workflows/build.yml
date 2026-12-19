@@ -21,12 +21,12 @@ jobs:
       - name: Setup Gradle Wrapper
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
+          gradle-version: '8.10.2'
 
       - name: Generate wrapper if missing
         run: |
           if [ ! -f "./gradlew" ]; then
-            gradle wrapper --gradle-version 8.7 --distribution-type bin
+            gradle wrapper --gradle-version 8.10.2 --distribution-type bin
           fi
           chmod +x gradlew
 
