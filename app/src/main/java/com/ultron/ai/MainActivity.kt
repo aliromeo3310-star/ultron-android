@@ -1,4 +1,5 @@
 package com.ultron.ai
+import android.os.Build
 
 import android.Manifest
 import android.content.Intent
@@ -489,7 +490,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         tts?.stop()
         tts?.shutdown()
         super.onDestroy()
-        override fun onNewIntent(intent: Intent) {
+    }    
+override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
     handleWakeIntent(intent)
@@ -518,8 +520,7 @@ fun startUltronWakeService() {
 fun stopUltronWakeService() {
     val intent = Intent(this, UltronWakeService::class.java).apply {
         action = UltronWakeService.ACTION_STOP
-    }
-    startService(intent)
+     }
+     startService(intent)
+   }
 }
-
-    }
