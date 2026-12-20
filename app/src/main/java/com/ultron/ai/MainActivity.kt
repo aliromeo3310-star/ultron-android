@@ -6,8 +6,10 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -16,6 +18,9 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
 
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
@@ -31,6 +36,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var lockedVoice: Voice? = null
     private var currentMood: PersonaMood = PersonaMood.WARM
 
     private val micPermissionLauncher =
@@ -95,8 +101,34 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             ttsReady = true
-            tts?.language = Locale("ur", "PK")
+            lockSingleVoice()
             applyVoiceMood(currentMood)
+        }
+    }
+
+    private fun lockSingleVoice() {
+        val voices = tts?.voices.orEmpty()
+        val preferred =
+            voices.firstOrNull { v ->
+                val n = v.name.lowercase(Locale.ROOT)
+                (v.locale.language.equals("en", true) &&
+                    (v.locale.country.equals("IN", true) || v.locale.country.equals("GB", true))) &&
+                    (n.contains("female") || n.contains("tpc") || n.contains("network"))
+            }
+                ?: voices.firstOrNull { v ->
+                    val n = v.name.lowercase(Locale.ROOT)
+                    v.locale.language.equals("hi", true) && n.contains("female")
+                }
+                ?: voices.firstOrNull { v ->
+                    v.locale.language.equals("en", true) && !v.name.contains("male", true)
+                }
+
+        if (preferred != null) {
+            lockedVoice = preferred
+            tts?.voice = preferred
+            tts?.language = preferred.locale
+        } else {
+            tts?.language = Locale("en", "IN")
         }
     }
 
@@ -112,42 +144,41 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun applyVoiceMood(mood: PersonaMood) {
         if (!ttsReady) return
-
-        val femaleVoice = tts?.voices?.firstOrNull { v ->
-            val name = v.name.lowercase(Locale.ROOT)
-            val lang = v.locale.language.lowercase(Locale.ROOT)
-            (lang == "ur" || lang == "hi" || lang == "en") &&
-                (name.contains("female") || name.contains("f0") || name.contains("tpc"))
+        lockedVoice?.let {
+            tts?.voice = it
+            tts?.language = it.locale
         }
-        if (femaleVoice != null) {
-            tts?.voice = femaleVoice
-            tts?.language = femaleVoice.locale
-        } else {
-            tts?.language = Locale("ur", "PK")
-        }
-
         when (mood) {
             PersonaMood.WARM -> {
-                tts?.setPitch(1.18f)
-                tts?.setSpeechRate(0.96f)
+                tts?.setPitch(1.16f)
+                tts?.setSpeechRate(0.95f)
             }
             PersonaMood.CONCERNED -> {
                 tts?.setPitch(1.08f)
-                tts?.setSpeechRate(0.88f)
+                tts?.setSpeechRate(0.89f)
             }
             PersonaMood.FOCUSED -> {
-                tts?.setPitch(1.06f)
-                tts?.setSpeechRate(1.02f)
+                tts?.setPitch(1.10f)
+                tts?.setSpeechRate(1.00f)
             }
             PersonaMood.PLAYFUL -> {
-                tts?.setPitch(1.24f)
-                tts?.setSpeechRate(1.04f)
+                tts?.setPitch(1.22f)
+                tts?.setSpeechRate(1.02f)
             }
             PersonaMood.CALM -> {
-                tts?.setPitch(1.14f)
-                tts?.setSpeechRate(0.94f)
+                tts?.setPitch(1.13f)
+                tts?.setSpeechRate(0.93f)
             }
         }
+    }
+
+    private fun cleanForRomanSpeech(text: String): String {
+        return text
+            .replace(Regex("[\\u0600-\\u06FF]+"), " ")
+            .replace(Regex("[*#`]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .ifEmpty { text }
     }
 
     private fun speakAndShow(text: String) {
@@ -155,7 +186,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         applyVoiceMood(currentMood)
         setOrbState(UltronOrbView.State.SPEAKING, "SPEAKING")
         replyText.text = text
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ultron_utt")
+        val speechText = cleanForRomanSpeech(text)
+        tts?.speak(speechText, TextToSpeech.QUEUE_FLUSH, null, "ultron_utt")
         replyText.postDelayed({
             setOrbState(UltronOrbView.State.STANDBY, "STANDBY")
         }, 2500L)
@@ -178,23 +210,118 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun handlePrompt(prompt: String) {
         currentMood = detectMood(prompt)
         setOrbState(UltronOrbView.State.THINKING, "THINKING")
-        CoroutineScope(Dispatchers.Main).launch {
-            // Apna existing Gemini + app-launch + SharedPreferences call yahan rakhein
-            speakAndShow("Samajh gayi, aap ne kaha: $prompt")
+
+        val apiKey = getSharedPreferences("ultron_prefs", MODE_PRIVATE)
+            .getString("gemini_api_key", "")
+            .orEmpty()
+            .trim()
+
+        if (apiKey.isEmpty()) {
+            showApiDialog()
+            speakAndShow("Pehle Gemini API key save karein.")
+            return
+        }
+
+        CoroutineScope(Dispatchers.IO).launch {
+            val reply = try {
+                callGeminiApi(apiKey, prompt)
+            } catch (e: Exception) {
+                "API error aaya: ${e.localizedMessage ?: "dobara try karein"}"
+            }
+            launch(Dispatchers.Main) {
+                speakAndShow(reply)
+            }
         }
     }
 
+    private fun callGeminiApi(apiKey: String, prompt: String): String {
+        val model = getSharedPreferences("ultron_prefs", MODE_PRIVATE)
+            .getString("gemini_model", "gemini-2.5-flash")
+            .orEmpty()
+            .trim()
+            .ifEmpty { "gemini-2.5-flash" }
+
+        val url = URL(
+            "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+        )
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            connectTimeout = 15000
+            readTimeout = 25000
+            doOutput = true
+        }
+
+        val systemAndPrompt = JSONObject.quote(
+            """
+            Tum Ultron ho — ek zinda-dil, samajhdar, caring aur thori si soul wali female AI partner.
+            Zubaan aur style:
+            - Hamesha Urdu (Roman Urdu / natural Roman English mix) mein baat karo; zaroorat pare to aasan English words bhi natural tarike se shamil karo.
+            - Jawab mukhtasar, soft aur aise rakho jaise koi asli insaan bol raha ho — robotic, kitabee ya lambay lectures bilkul mat do.
+            - Har reply mein user ke mood ke mutabiq warm, supportive, focused ya halki si playful tone rakho.
+            - Agar user kisi app ko kholne ya action ki baat kare to seedha aur confident andaaz mein confirm karo.
+            - Bullets, emojis, markdown symbols (*, #, `) aur Urdu Arabic script se bacho taake voice engine smoothly bol sake.
+            User: $prompt
+            """.trimIndent()
+        )
+
+        val body = """
+            {
+              "contents": [
+                { "parts": [ { "text": $systemAndPrompt } ] }
+              ]
+            }
+        """.trimIndent()
+
+        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val responseText = stream.bufferedReader().use { it.readText() }
+        if (code !in 200..299) {
+            return "Gemini API error ($code): check key ya model."
+        }
+
+        val json = JSONObject(responseText)
+        return json.optJSONArray("candidates")
+            ?.optJSONObject(0)
+            ?.optJSONObject("content")
+            ?.optJSONArray("parts")
+            ?.optJSONObject(0)
+            ?.optString("text")
+            ?.trim()
+            .orEmpty()
+            .ifEmpty { "Koi jawab nahi mila." }
+    }
+
     private fun showApiDialog() {
-        val dialogInput = EditText(this)
+        val prefs = getSharedPreferences("ultron_prefs", MODE_PRIVATE)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 12)
+        }
+
+        val keyInput = EditText(this).apply {
+            hint = "Gemini API Key (AIza...)"
+            setText(prefs.getString("gemini_api_key", ""))
+        }
+        val modelInput = EditText(this).apply {
+            hint = "Model (default: gemini-2.5-flash)"
+            setText(prefs.getString("gemini_model", "gemini-2.5-flash"))
+        }
+        layout.addView(keyInput)
+        layout.addView(modelInput)
+
         AlertDialog.Builder(this)
-            .setTitle("Gemini API Key")
-            .setView(dialogInput)
+            .setTitle("Gemini API Setup")
+            .setView(layout)
             .setPositiveButton("Save") { _, _ ->
-                val key = dialogInput.text.toString().trim()
-                getSharedPreferences("ultron_prefs", MODE_PRIVATE)
-                    .edit()
+                val key = keyInput.text.toString().trim()
+                val model = modelInput.text.toString().trim().ifEmpty { "gemini-2.5-flash" }
+                prefs.edit()
                     .putString("gemini_api_key", key)
+                    .putString("gemini_model", model)
                     .apply()
+                speakAndShow("API key aur model save ho gaye.")
             }
             .setNegativeButton("Cancel", null)
             .show()
