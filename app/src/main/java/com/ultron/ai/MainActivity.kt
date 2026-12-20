@@ -1,4 +1,3 @@
-
 package com.ultron.ai
 
 import android.Manifest
@@ -32,18 +31,19 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var statusText: TextView
     private lateinit var replyText: TextView
     private lateinit var inputBox: EditText
+    private lateinit var orbBtn: UltronOrbView
     private var tts: TextToSpeech? = null
 
     private val prefs by lazy { getSharedPreferences("ultron_prefs", MODE_PRIVATE) }
 
-    private val appPackages = mapOf(
-        "whatsapp" to "com.whatsapp",
-        "youtube" to "com.google.android.youtube",
-        "instagram" to "com.instagram.android",
-        "chrome" to "com.android.chrome",
-        "maps" to "com.google.android.apps.maps",
-        "camera" to "com.android.camera",
-        "settings" to "com.android.settings"
+    // Known Urdu / Roman Urdu aliases mapped to package names
+    private val knownAliases = mapOf(
+        "com.whatsapp" to listOf("whatsapp", "wa", "واٹس ایپ", "واٹس", "واتساپ"),
+        "com.google.android.youtube" to listOf("youtube", "yt", "یوٹیوب"),
+        "com.instagram.android" to listOf("instagram", "insta", "انسٹاگرام", "انسٹا"),
+        "com.android.chrome" to listOf("chrome", "browser", "کرم", "کروم"),
+        "com.google.android.apps.maps" to listOf("maps", "google maps", "میپس"),
+        "com.android.settings" to listOf("settings", "سیٹنگز", "سیٹنگ")
     )
 
     private val micPermissionLauncher =
@@ -61,6 +61,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     inputBox.setText(spoken)
                     handlePrompt(spoken)
                 }
+            } else {
+                setOrbState(UltronOrbView.State.STANDBY, "STANDBY")
             }
         }
 
@@ -73,8 +75,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         statusText = findViewById(R.id.statusText)
         replyText = findViewById(R.id.replyText)
         inputBox = findViewById(R.id.inputBox)
+        orbBtn = findViewById(R.id.orbBtn)
 
-        val orbBtn: Button = findViewById(R.id.orbBtn)
         val sendBtn: Button = findViewById(R.id.sendBtn)
         val apiBtn: Button = findViewById(R.id.apiBtn)
 
@@ -105,8 +107,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun setOrbState(state: UltronOrbView.State, label: String) {
+        orbBtn.state = state
+        statusText.text = label
+    }
+
     private fun startVoiceInput() {
-        statusText.text = "LISTENING..."
+        setOrbState(UltronOrbView.State.LISTENING, "LISTENING...")
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ur-PK")
@@ -142,30 +149,67 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             return
         }
 
-        // 2. Local app open intent
-        for ((name, pkg) in appPackages) {
-            if (lower.contains("open $name") || lower.contains("$name kholo") || lower.contains("$name open")) {
+        // 2. Show saved memory
+        if (lower.contains("kya yaad hai") || lower.contains("memory dikhao") || lower.contains("کیا یاد ہے")) {
+            val list = getMemoryList()
+            if (list.isEmpty()) speakAndShow("Abhi koi memory save nahi hai.")
+            else speakAndShow("Mujhe yaad hai: " + list.joinToString(" | "))
+            return
+        }
+
+        // 3. Dynamic All-Apps Launcher (Urdu + Roman Urdu + English)
+        val triggers = listOf("open", "kholo", "khol", "launch", "start", "کھولو", "کھول")
+        if (triggers.any { lower.contains(it) }) {
+            if (tryLaunchApp(lower)) return
+        }
+
+        // 4. Gemini with memory & history
+        sendToGemini(prompt)
+    }
+
+    private fun tryLaunchApp(lowerPrompt: String): Boolean {
+        // First check known aliases (Urdu / Roman Urdu / English)
+        for ((pkg, aliases) in knownAliases) {
+            if (aliases.any { lowerPrompt.contains(it) }) {
+                val intent = packageManager.getLaunchIntentForPackage(pkg)
+                if (intent != null) {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(intent)
+                    speakAndShow("${aliases.first().replaceFirstChar { it.uppercase() }} khol raha hoon.")
+                    return true
+                }
+            }
+        }
+
+        // Then scan all installed launchable apps on the device
+        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val apps = packageManager.queryIntentActivities(mainIntent, 0)
+        for (info in apps) {
+            val label = info.loadLabel(packageManager).toString().lowercase(Locale.ROOT)
+            val pkg = info.activityInfo.packageName
+            if (label.length >= 3 && lowerPrompt.contains(label)) {
                 val launchIntent = packageManager.getLaunchIntentForPackage(pkg)
                 if (launchIntent != null) {
                     launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     startActivity(launchIntent)
-                    speakAndShow("$name khol raha hoon.")
-                } else {
-                    speakAndShow("$name is device par nahi mila.")
+                    speakAndShow("$label khol raha hoon.")
+                    return true
                 }
-                return
             }
         }
 
-        // 3. Gemini with memory & history
-        sendToGemini(prompt)
+        return false
     }
 
     private fun speakAndShow(text: String) {
-        statusText.text = "SPEAKING"
+        setOrbState(UltronOrbView.State.SPEAKING, "SPEAKING")
         replyText.text = text
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ultron_utt")
-        statusText.text = "STANDBY"
+        replyText.postDelayed({
+            setOrbState(UltronOrbView.State.STANDBY, "STANDBY")
+        }, 2500L)
     }
 
     private fun getMemoryList(): MutableList<String> {
@@ -211,7 +255,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             return
         }
 
-        statusText.text = "THINKING..."
+        setOrbState(UltronOrbView.State.THINKING, "THINKING...")
         replyText.text = "\"$prompt\""
 
         CoroutineScope(Dispatchers.IO).launch {
@@ -277,7 +321,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                    statusText.text = "ERROR"
+                    setOrbState(UltronOrbView.State.STANDBY, "ERROR")
                     replyText.text = "Error: ${e.message}"
                 }
             }
