@@ -10,11 +10,11 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.core.app.NotificationCompat
-import java.util.Locale
 
 class UltronWakeService : Service() {
 
@@ -29,7 +29,8 @@ class UltronWakeService : Service() {
     private var recognizer: SpeechRecognizer? = null
     private var isListening = false
     private var isRunning = false
-    private val mainHandler by lazy { Handler(mainLooper) }
+    private var lastWakeLaunchMs = 0L
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     override fun onCreate() {
         super.onCreate()
@@ -48,7 +49,7 @@ class UltronWakeService : Service() {
             }
             else -> {
                 isRunning = true
-                startForeground(NOTIF_ID, buildNotification("Wake mode active (\"Ultron\" bolo)"))
+                startForeground(NOTIF_ID, buildNotification("Listening for \"Ultron\"..."))
                 startWakeListening()
             }
         }
@@ -57,7 +58,11 @@ class UltronWakeService : Service() {
 
     private fun startWakeListening() {
         if (!isRunning || isListening) return
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) return
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            updateNotification("Speech recognizer unavailable")
+            scheduleRestart(4000L)
+            return
+        }
 
         if (recognizer == null) {
             recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
@@ -65,10 +70,14 @@ class UltronWakeService : Service() {
             }
         }
 
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ur-PK")
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZER_INPUT).apply {
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
         }
 
         isListening = true
@@ -76,8 +85,65 @@ class UltronWakeService : Service() {
             recognizer?.startListening(intent)
         } catch (_: Exception) {
             isListening = false
+            stopWakeListening()
+            updateNotification("Mic retry in 2s...")
             scheduleRestart(2000L)
         }
+    }
+
+    private fun handleWakePhrase(spoken: String?) {
+        val cleanSpoken = spoken?.trim().orEmpty()
+        if (cleanSpoken.isEmpty()) return
+        if (!Regex("(?i)\\bultron\\b").containsMatchIn(cleanSpoken)) return
+
+        val now = System.currentTimeMillis()
+        if (now - lastWakeLaunchMs < 3500L) return
+        lastWakeLaunchMs = now
+
+        val cleanedPrompt = cleanSpoken
+            .replace(Regex("(?i)\\bultron\\b"), "")
+            .trim()
+            .ifEmpty { cleanSpoken }
+
+        val launchIntent = Intent(this@UltronWakeService, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra(EXTRA_WAKE_PROMPT, cleanedPrompt)
+        }
+        startActivity(launchIntent)
+    }
+
+    private val listener = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {
+            updateNotification("Listening for \"Ultron\"...")
+        }
+
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBufferReceived(buffer: ByteArray?) {}
+
+        override fun onEndOfSpeech() {
+            isListening = false
+        }
+
+        override fun onError(error: Int) {
+            isListening = false
+            stopWakeListening()
+            scheduleRestart(2000L)
+        }
+
+        override fun onResults(results: Bundle?) {
+            isListening = false
+            val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+            handleWakePhrase(matches?.firstOrNull())
+            scheduleRestart(1200L)
+        }
+
+        override fun onPartialResults(partialResults: Bundle?) {
+            val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+            handleWakePhrase(matches?.firstOrNull())
+        }
+
+        override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 
     private fun scheduleRestart(delayMs: Long) {
@@ -98,46 +164,16 @@ class UltronWakeService : Service() {
         recognizer = null
     }
 
-    private val listener = object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) {}
-        override fun onBeginningOfSpeech() {}
-        override fun onRmsChanged(rmsdB: Float) {}
-        override fun onBufferReceived(buffer: ByteArray?) {}
-        override fun onEndOfSpeech() {
-            isListening = false
-        }
-
-        override fun onError(error: Int) {
-            isListening = false
-            scheduleRestart(1800L)
-        }
-
-        override fun onResults(results: Bundle?) {
-            isListening = false
-            val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-            val spoken = matches.firstOrNull()?.trim().orEmpty()
-
-            if (spoken.isNotEmpty() && spoken.lowercase(Locale.ROOT).contains("ultron")) {
-                val cleanedPrompt = spoken
-                    .replace(Regex("(?i)\\bultron\\b"), "")
-                    .trim()
-                    .ifEmpty { spoken }
-
-                val launchIntent = Intent(this@UltronWakeService, MainActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    putExtra(EXTRA_WAKE_PROMPT, cleanedPrompt)
-                }
-                startActivity(launchIntent)
-            }
-            scheduleRestart(1200L)
-        }
-
-        override fun onPartialResults(partialResults: Bundle?) {}
-        override fun onEvent(eventType: Int, params: Bundle?) {}
+    private fun updateNotification(text: String) {
+        if (!isRunning) return
+        val manager = getSystemService(NotificationManager::class.java)
+        manager?.notify(NOTIF_ID, buildNotification(text))
     }
 
     private fun buildNotification(text: String): Notification {
-        val openIntent = Intent(this, MainActivity::class.java)
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
         val pendingIntent = PendingIntent.getActivity(
             this,
             0,
@@ -173,7 +209,7 @@ class UltronWakeService : Service() {
                 "Ultron Wake Service",
                 NotificationManager.IMPORTANCE_LOW
             )
-            manager.createNotificationChannel(channel)
+            manager?.createNotificationChannel(channel)
         }
     }
 
