@@ -33,7 +33,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     companion object {
         // Apni API key yahan rakh sakte ho (agar empty rahe to API Setup dialog khulega)
         private const val DEFAULT_GEMINI_API_KEY = ""
-        private const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+        private const val DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
     }
 
     enum class PersonaMood {
