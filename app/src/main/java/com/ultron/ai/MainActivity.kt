@@ -105,26 +105,57 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            applyVoiceMood(currentMood)
+            applyVoiceMood(currentMood, "")
         }
     }
-
-    private fun applyVoiceMood(mood: PersonaMood) {
-        val femaleVoice = tts?.voices?.firstOrNull { v ->
-            !v.isNetworkConnectionRequired &&
-                (v.locale.language == "en" || v.locale.language == "ur") &&
-                v.name.contains("female", ignoreCase = true)
-        }
-        if (femaleVoice != null) tts?.voice = femaleVoice
-
-        when (mood) {
-            PersonaMood.WARM -> { tts?.setPitch(1.18f); tts?.setSpeechRate(0.98f) }
-            PersonaMood.CONCERNED -> { tts?.setPitch(1.10f); tts?.setSpeechRate(0.90f) }
-            PersonaMood.FOCUSED -> { tts?.setPitch(1.06f); tts?.setSpeechRate(1.06f) }
-            PersonaMood.PLAYFUL -> { tts?.setPitch(1.22f); tts?.setSpeechRate(1.05f) }
-            PersonaMood.CALM -> { tts?.setPitch(1.15f); tts?.setSpeechRate(1.00f) }
         }
     }
+    private fun normalizeForSpeech(text: String): String {
+    return text
+        .replace("۔", ". ")
+        .replace("،", ", ")
+        .replace("؟", "? ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+}
+
+private fun pickBestVoice(preferUrdu: Boolean) {
+    val voices = tts?.voices.orEmpty()
+    if (voices.isEmpty()) {
+        tts?.language = Locale.US
+        return
+    }
+
+    val selected = if (preferUrdu) {
+        voices.firstOrNull { !it.isNetworkConnectionRequired && it.locale.language.equals("ur", true) }
+    } else {
+        voices.firstOrNull {
+            !it.isNetworkConnectionRequired &&
+                it.locale.language.equals("en", true) &&
+                (it.name.contains("female", true) || it.locale.country.equals("IN", true) || it.locale.country.equals("GB", true))
+        } ?: voices.firstOrNull { !it.isNetworkConnectionRequired && it.locale.language.equals("en", true) }
+    }
+
+    if (selected != null) {
+        tts?.language = selected.locale
+        tts?.voice = selected
+    } else {
+        tts?.language = Locale.US
+    }
+}
+
+private fun applyVoiceMood(mood: PersonaMood, text: String = "") {
+    val hasUrduScript = text.any { it.code in 0x0600..0x06FF }
+    pickBestVoice(preferUrdu = hasUrduScript)
+
+    when (mood) {
+        PersonaMood.WARM -> { tts?.setPitch(1.14f); tts?.setSpeechRate(0.96f) }
+        PersonaMood.CONCERNED -> { tts?.setPitch(1.06f); tts?.setSpeechRate(0.88f) }
+        PersonaMood.FOCUSED -> { tts?.setPitch(1.04f); tts?.setSpeechRate(1.02f) }
+        PersonaMood.PLAYFUL -> { tts?.setPitch(1.18f); tts?.setSpeechRate(1.03f) }
+        PersonaMood.CALM -> { tts?.setPitch(1.10f); tts?.setSpeechRate(0.95f) }
+    }
+}
 
     private fun detectMood(text: String): PersonaMood {
         val lower = text.lowercase(Locale.ROOT)
