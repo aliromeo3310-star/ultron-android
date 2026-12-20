@@ -109,7 +109,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
         }
-    }
     private fun normalizeForSpeech(text: String): String {
     return text
         .replace("۔", ". ")
