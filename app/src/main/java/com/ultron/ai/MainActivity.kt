@@ -3,10 +3,10 @@ package com.ultron.ai
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.MediaPlayer
 import android.os.Bundle
 import android.speech.RecognizerIntent
-import android.speech.tts.TextToSpeech
-import android.speech.tts.Voice
+import android.util.Base64
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -22,16 +22,18 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 
-class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
+class MainActivity : AppCompatActivity() {
 
     companion object {
-        // Apni API key yahan rakh sakte ho (agar empty rahe to API Setup dialog khulega)
+        // Apni free Gemini API key yahan rakh sakte ho (agar empty rahe to API Setup dialog khulega)
         private const val DEFAULT_GEMINI_API_KEY = ""
         private const val DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
     }
@@ -44,9 +46,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var replyText: TextView
     private lateinit var inputBox: EditText
     private lateinit var orbBtn: UltronOrbView
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
-    private var lockedVoice: Voice? = null
+    private var mediaPlayer: MediaPlayer? = null
     private var currentMood: PersonaMood = PersonaMood.WARM
 
     private val prefs by lazy { getSharedPreferences("ultron_prefs", MODE_PRIVATE) }
@@ -64,7 +64,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private val micPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) startVoiceInput()
-            else replyText.text = "Mic permission nahi mili. Text box use karein."
+            else replyText.text = "مائیک کی اجازت نہیں ملی۔ ٹیکسٹ باکس استعمال کریں۔"
         }
 
     private val speechLauncher =
@@ -85,8 +85,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        tts = TextToSpeech(this, this)
-
         statusText = findViewById(R.id.statusText)
         replyText = findViewById(R.id.replyText)
         inputBox = findViewById(R.id.inputBox)
@@ -97,7 +95,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         apiBtn.setOnClickListener { showApiDialog() }
         apiBtn.setOnLongClickListener {
-            showVoicePicker()
+            replyText.text = "روبوٹک آواز بند ہے۔ کلاؤڈ اردو یو آر ایل سیٹ ہونے پر آڈیو چلے گی۔"
             true
         }
 
@@ -120,119 +118,21 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) {
-            ttsReady = true
-            lockSingleVoice()
-            applyVoiceMood(currentMood)
-        }
-    }
-
-    private fun lockSingleVoice() {
-        val voices = tts?.voices.orEmpty()
-        val savedName = prefs.getString("locked_voice_name", "").orEmpty()
-
-        val preferred =
-            voices.firstOrNull { savedName.isNotEmpty() && it.name == savedName }
-                ?: voices.firstOrNull { v ->
-                    val n = v.name.lowercase(Locale.ROOT)
-                    (v.locale.language.equals("en", true) &&
-                        (v.locale.country.equals("IN", true) || v.locale.country.equals("GB", true))) &&
-                        (n.contains("female") || n.contains("tpc") || n.contains("network"))
-                }
-                ?: voices.firstOrNull { v ->
-                    val n = v.name.lowercase(Locale.ROOT)
-                    v.locale.language.equals("hi", true) && n.contains("female")
-                }
-                ?: voices.firstOrNull { v ->
-                    v.locale.language.equals("en", true) && !v.name.contains("male", true)
-                }
-
-        if (preferred != null) {
-            lockedVoice = preferred
-            tts?.voice = preferred
-            tts?.language = preferred.locale
-        } else {
-            tts?.language = Locale("ur", "PK")
-        }
-    }
-
-    private fun showVoicePicker() {
-        val voices = tts?.voices
-            ?.filter { v ->
-                val lang = v.locale.language.lowercase(Locale.ROOT)
-                lang == "en" || lang == "hi" || lang == "ur"
-            }
-            ?.sortedBy { it.name }
-            .orEmpty()
-
-        if (voices.isEmpty()) {
-            speakAndShow("Phone mein extra voice list nahi mili.")
-            return
-        }
-
-        val labels = voices.map { "${it.locale} — ${it.name}" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Select Ultron Voice")
-            .setItems(labels) { _, which ->
-                val chosen = voices[which]
-                lockedVoice = chosen
-                tts?.voice = chosen
-                tts?.language = chosen.locale
-                prefs.edit().putString("locked_voice_name", chosen.name).apply()
-                applyVoiceMood(currentMood)
-                tts?.speak("Assalam o alaikum, main Ultron hoon.", TextToSpeech.QUEUE_FLUSH, null, "test_voice")
-            }
-            .show()
-    }
-
     private fun detectMood(text: String): PersonaMood {
         val lower = text.lowercase(Locale.ROOT)
         return when {
-            lower.contains("thak") || lower.contains("sad") || lower.contains("masla") -> PersonaMood.CONCERNED
-            lower.contains("open") || lower.contains("code") || lower.contains("build") -> PersonaMood.FOCUSED
-            lower.contains("mazak") || lower.contains("joke") || lower.contains("haha") -> PersonaMood.PLAYFUL
+            lower.contains("تھک") || lower.contains("sad") || lower.contains("مسئلہ") -> PersonaMood.CONCERNED
+            lower.contains("کھولو") || lower.contains("open") || lower.contains("کوڈ") -> PersonaMood.FOCUSED
+            lower.contains("مذاق") || lower.contains("joke") || lower.contains("haha") -> PersonaMood.PLAYFUL
             else -> PersonaMood.WARM
         }
     }
 
-    private fun applyVoiceMood(mood: PersonaMood) {
-        if (!ttsReady) return
-        lockedVoice?.let {
-            tts?.voice = it
-            tts?.language = it.locale
-        }
-        when (mood) {
-            PersonaMood.WARM -> {
-                tts?.setPitch(1.16f)
-                tts?.setSpeechRate(0.95f)
-            }
-            PersonaMood.CONCERNED -> {
-                tts?.setPitch(1.08f)
-                tts?.setSpeechRate(0.89f)
-            }
-            PersonaMood.FOCUSED -> {
-                tts?.setPitch(1.10f)
-                tts?.setSpeechRate(1.00f)
-            }
-            PersonaMood.PLAYFUL -> {
-                tts?.setPitch(1.22f)
-                tts?.setSpeechRate(1.02f)
-            }
-            PersonaMood.CALM -> {
-                tts?.setPitch(1.13f)
-                tts?.setSpeechRate(0.93f)
-            }
-        }
-    }
-
-    private fun cleanForSpeech(text: String): String {
-        return text
-            .replace(Regex("[*#`]+"), " ")
+    private fun cleanForSpeech(text: String): String =
+        text.replace(Regex("[*#`]+"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
             .ifEmpty { text }
-    }
 
     private fun setOrbState(state: UltronOrbView.State, label: String) {
         orbBtn.state = state
@@ -249,15 +149,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun normalizeModelName(raw: String?): String {
-        val cleaned = raw
-            .orEmpty()
+        val cleaned = raw.orEmpty()
             .replace("models/", "")
             .replace(" ", "")
             .trim()
             .lowercase(Locale.ROOT)
         return when {
             cleaned.isEmpty() -> DEFAULT_GEMINI_MODEL
-            cleaned == "gemini-2.5flash" -> DEFAULT_GEMINI_MODEL
+            cleaned == "gemini-2.5-flash" || cleaned == "gemini-2.5flash" -> DEFAULT_GEMINI_MODEL
             else -> cleaned
         }
     }
@@ -278,11 +177,17 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             setText(getEffectiveApiKey())
         }
         val modelInput = EditText(this).apply {
-            hint = "Model (default: gemini-2.5-flash)"
+            hint = "Model (default: gemini-3.5-flash-lite)"
             setText(normalizeModelName(prefs.getString("gemini_model", DEFAULT_GEMINI_MODEL)))
         }
+        val ttsInput = EditText(this).apply {
+            hint = "Cloud TTS Endpoint URL یا Key (اختیاری)"
+            setText(prefs.getString("cloud_tts_endpoint", "") ?: "")
+        }
+
         layout.addView(keyInput)
         layout.addView(modelInput)
+        layout.addView(ttsInput)
 
         AlertDialog.Builder(this)
             .setTitle("API Setup")
@@ -292,10 +197,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 prefs.edit()
                     .putString("api_key", keyInput.text.toString().trim())
                     .putString("gemini_model", cleanModel)
+                    .putString("cloud_tts_endpoint", ttsInput.text.toString().trim())
                     .apply()
-                replyText.text = "API key aur model ($cleanModel) save ho gaye."
+                replyText.text = "محفوظ ہو گیا ($cleanModel)۔"
             }
-            .setNeutralButton("Voice Picker") { _, _ -> showVoicePicker() }
             .setNegativeButton("Cancel", null)
             .show()
     }
@@ -309,23 +214,21 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val note = prompt.substringAfter(" ").trim()
             val memories = getMemoryList().apply { add(note) }
             saveMemoryList(memories)
-            speakAndShow("Theek hai, maine yaad rakh liya: $note")
+            speakAndShow("ٹھیک ہے، میں نے یاد رکھ لیا: $note")
             return
         }
 
         // 2. Show saved memory
         if (lower.contains("kya yaad hai") || lower.contains("memory dikhao") || lower.contains("کیا یاد ہے")) {
             val list = getMemoryList()
-            if (list.isEmpty()) speakAndShow("Abhi koi memory save nahi hai.")
-            else speakAndShow("Mujhe yaad hai: " + list.joinToString(" | "))
+            if (list.isEmpty()) speakAndShow("ابھی کوئی یادداشت محفوظ نہیں ہے۔")
+            else speakAndShow("مجھے یاد ہے: " + list.joinToString(" ، "))
             return
         }
 
         // 3. Dynamic All-Apps Launcher (Urdu + Roman Urdu + English)
         val triggers = listOf("open", "kholo", "khol", "launch", "start", "کھولو", "کھول")
-        if (triggers.any { lower.contains(it) }) {
-            if (tryLaunchApp(lower)) return
-        }
+        if (triggers.any { lower.contains(it) } && tryLaunchApp(lower)) return
 
         // 4. Gemini with memory & history
         sendToGemini(prompt)
@@ -338,7 +241,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 if (intent != null) {
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     startActivity(intent)
-                    speakAndShow("${aliases.first().replaceFirstChar { it.uppercase() }} khol raha hoon.")
+                    speakAndShow("${aliases.last()} کھول رہی ہوں۔")
                     return true
                 }
             }
@@ -356,24 +259,87 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 if (launchIntent != null) {
                     launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     startActivity(launchIntent)
-                    speakAndShow("$label khol raha hoon.")
+                    speakAndShow("$label کھول رہی ہوں۔")
                     return true
                 }
             }
         }
-
         return false
     }
 
+    private fun normalizeTtsUrl(raw: String): String =
+        if (raw.contains(":synthesize") || raw.startsWith("http")) raw
+        else "https://texttospeech.googleapis.com/v1/text:synthesize?key=$raw"
+
     private fun speakAndShow(text: String) {
+        val cleanText = cleanForSpeech(text)
         currentMood = detectMood(text)
-        applyVoiceMood(currentMood)
         setOrbState(UltronOrbView.State.SPEAKING, "SPEAKING")
         replyText.text = text
-        tts?.speak(cleanForSpeech(text), TextToSpeech.QUEUE_FLUSH, null, "ultron_utt")
-        replyText.postDelayed({
-            setOrbState(UltronOrbView.State.STANDBY, "STANDBY")
-        }, 2500L)
+
+        val endpointOrKey = prefs.getString("cloud_tts_endpoint", "")?.trim().orEmpty()
+        if (endpointOrKey.isEmpty()) {
+            // Robotic local TTS off; text + orb only
+            replyText.postDelayed({ setOrbState(UltronOrbView.State.STANDBY, "STANDBY") }, 1500L)
+            return
+        }
+
+        CoroutineScope(Dispatchers.IO).launch {
+            val played = tryPlayCloudUrdu(cleanText, endpointOrKey)
+            withContext(Dispatchers.Main) {
+                if (!played) {
+                    setOrbState(UltronOrbView.State.STANDBY, "STANDBY")
+                }
+            }
+        }
+    }
+
+    private fun tryPlayCloudUrdu(text: String, endpointOrKey: String): Boolean {
+        return try {
+            val url = URL(normalizeTtsUrl(endpointOrKey))
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("Content-Type", "application/json")
+                connectTimeout = 12000
+                readTimeout = 20000
+                doOutput = true
+            }
+            val payload = JSONObject().apply {
+                put("input", JSONObject().put("text", text))
+                put("voice", JSONObject().put("languageCode", "ur-PK").put("ssmlGender", "FEMALE"))
+                put("audioConfig", JSONObject().put("audioEncoding", "MP3").put("speakingRate", 0.96).put("pitch", 1.5))
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
+            if (conn.responseCode !in 200..299) return false
+
+            val raw = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+            val audioB64 = JSONObject(raw).optString("audioContent", "")
+            if (audioB64.isEmpty()) return false
+
+            val tempFile = File.createTempFile("ultron_urdu_", ".mp3", cacheDir)
+            FileOutputStream(tempFile).use { it.write(Base64.decode(audioB64, Base64.DEFAULT)) }
+
+            val mp = MediaPlayer().apply {
+                setDataSource(tempFile.absolutePath)
+                setOnCompletionListener { player ->
+                    player.release()
+                    tempFile.delete()
+                    runOnUiThread { setOrbState(UltronOrbView.State.STANDBY, "STANDBY") }
+                }
+                setOnErrorListener { player, _, _ ->
+                    player.release()
+                    tempFile.delete()
+                    false
+                }
+                prepare()
+                start()
+            }
+            mediaPlayer?.release()
+            mediaPlayer = mp
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun getMemoryList(): MutableList<String> {
@@ -383,9 +349,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun saveMemoryList(list: List<String>) {
-        val trimmed = list.takeLast(20)
         val arr = JSONArray()
-        trimmed.forEach { arr.put(it) }
+        list.takeLast(20).forEach { arr.put(it) }
         prefs.edit().putString("saved_memories", arr.toString()).apply()
     }
 
@@ -394,23 +359,19 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val arr = JSONArray(raw)
         arr.put(JSONObject().put("role", "user").put("text", userMsg))
         arr.put(JSONObject().put("role", "model").put("text", replyMsg))
-
         val trimmed = JSONArray()
-        val start = maxOf(0, arr.length() - 8)
-        for (i in start until arr.length()) {
-            trimmed.put(arr.get(i))
-        }
+        for (i in maxOf(0, arr.length() - 8) until arr.length()) trimmed.put(arr.get(i))
         prefs.edit().putString("chat_history", trimmed.toString()).apply()
     }
 
     private fun buildSystemPrompt(): String {
         val memories = getMemoryList().joinToString(" | ")
         val base = """
-            Tum Ultron ho — ek zinda-dil, samajhdar, caring aur thori si soul wali female AI partner.
-            Urdu (Roman Urdu) aur natural Roman English mix mein mukhtasar, soft aur insaani lehje mein jawab do.
-            Bullets, emojis, aur markdown (*, #, `) se bacho.
+            تم الٹرون ہو۔ ایک نرم، قدرتی اور مختصر اردو میں بات کرو۔
+            انگریزی الفاظ، رومن اردو، ایموجیز، بلٹس اور مارک ڈاؤن سے بچو۔
+            جملے چھوٹے اور عام بول چال جیسے رکھو۔
         """.trimIndent()
-        return if (memories.isBlank()) base else "$base Saved memories: $memories"
+        return if (memories.isBlank()) base else "$base یادداشت: $memories"
     }
 
     private fun sendToGemini(prompt: String) {
@@ -419,17 +380,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             showApiDialog()
             return
         }
-
         val model = normalizeModelName(prefs.getString("gemini_model", DEFAULT_GEMINI_MODEL))
-
         setOrbState(UltronOrbView.State.THINKING, "THINKING...")
         replyText.text = "\"$prompt\""
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val url = URL(
-                    "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-                )
+                val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     setRequestProperty("Content-Type", "application/json")
@@ -437,59 +394,36 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     readTimeout = 25000
                     doOutput = true
                 }
-
                 val contents = JSONArray()
-                val historyRaw = prefs.getString("chat_history", "[]") ?: "[]"
-                val historyArr = JSONArray(historyRaw)
+                val historyArr = JSONArray(prefs.getString("chat_history", "[]") ?: "[]")
                 for (i in 0 until historyArr.length()) {
                     val item = historyArr.optJSONObject(i) ?: continue
                     contents.put(
-                        JSONObject()
-                            .put("role", item.optString("role", "user"))
+                        JSONObject().put("role", item.optString("role", "user"))
                             .put("parts", JSONArray().put(JSONObject().put("text", item.optString("text", ""))))
                     )
                 }
-                contents.put(
-                    JSONObject()
-                        .put("role", "user")
-                        .put("parts", JSONArray().put(JSONObject().put("text", prompt)))
-                )
+                contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt))))
 
                 val body = JSONObject().apply {
-                    put(
-                        "system_instruction",
-                        JSONObject().put("parts", JSONArray().put(JSONObject().put("text", buildSystemPrompt())))
-                    )
+                    put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", buildSystemPrompt()))))
                     put("contents", contents)
                 }
-
                 OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
 
                 val code = conn.responseCode
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
                 val raw = BufferedReader(InputStreamReader(stream)).use { it.readText() }
                 val json = JSONObject(raw)
-
                 val reply = if (code in 200..299) {
-                    json.optJSONArray("candidates")
-                        ?.optJSONObject(0)
-                        ?.optJSONObject("content")
-                        ?.optJSONArray("parts")
-                        ?.optJSONObject(0)
-                        ?.optString("text")
-                        ?: "Jawab nahi mila."
+                    json.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")
+                        ?.optJSONArray("parts")?.optJSONObject(0)?.optString("text") ?: "جواب نہیں ملا۔"
                 } else {
                     "Error: " + (json.optJSONObject("error")?.optString("message") ?: "HTTP $code")
                 }
-
                 val cleanReply = reply.trim()
-                if (code in 200..299) {
-                    appendHistory(prompt, cleanReply)
-                }
-
-                withContext(Dispatchers.Main) {
-                    speakAndShow(cleanReply)
-                }
+                if (code in 200..299) appendHistory(prompt, cleanReply)
+                withContext(Dispatchers.Main) { speakAndShow(cleanReply) }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     setOrbState(UltronOrbView.State.STANDBY, "ERROR")
@@ -500,8 +434,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
-        tts?.stop()
-        tts?.shutdown()
+        mediaPlayer?.release()
+        mediaPlayer = null
         super.onDestroy()
     }
 }
