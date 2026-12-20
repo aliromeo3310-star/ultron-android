@@ -70,7 +70,7 @@ class UltronWakeService : Service() {
             }
         }
 
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZER_INPUT).apply {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
