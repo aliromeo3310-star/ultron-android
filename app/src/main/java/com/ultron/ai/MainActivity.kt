@@ -118,6 +118,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 handlePrompt(prompt)
             }
         }
+        handleWakeIntent(intent)
     }
 
     override fun onInit(status: Int) {
