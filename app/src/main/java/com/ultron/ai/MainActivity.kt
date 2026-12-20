@@ -110,6 +110,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
     private fun normalizeForSpeech(text: String): String {
     return text
+        .replace("!", "! ")
         .replace("۔", ". ")
         .replace("،", ", ")
         .replace("؟", "? ")
@@ -125,14 +126,16 @@ private fun pickBestVoice(preferUrdu: Boolean) {
     }
 
     val selected = if (preferUrdu) {
-        voices.firstOrNull { !it.isNetworkConnectionRequired && it.locale.language.equals("ur", true) }
-    } else {
-        voices.firstOrNull {
-            !it.isNetworkConnectionRequired &&
-                it.locale.language.equals("en", true) &&
-                (it.name.contains("female", true) || it.locale.country.equals("IN", true) || it.locale.country.equals("GB", true))
-        } ?: voices.firstOrNull { !it.isNetworkConnectionRequired && it.locale.language.equals("en", true) }
-    }
+    voices.firstOrNull { it.locale.language.equals("ur", true) }
+        ?: voices.firstOrNull { it.locale.language.equals("hi", true) && it.name.contains("female", true) }
+} else {
+    voices.firstOrNull {
+        it.locale.language.equals("en", true) &&
+            (it.locale.country.equals("IN", true) || it.locale.country.equals("GB", true)) &&
+            (it.name.contains("network", true) || it.name.contains("female", true) || it.name.contains("tpc", true))
+    } ?: voices.firstOrNull { it.locale.language.equals("en", true) }
+}
+
 
     if (selected != null) {
         tts?.language = selected.locale
