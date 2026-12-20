@@ -489,5 +489,38 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         tts?.stop()
         tts?.shutdown()
         super.onDestroy()
+        override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handleWakeIntent(intent)
+}
+
+private fun handleWakeIntent(intent: Intent?) {
+    val wakePrompt = intent?.getStringExtra(UltronWakeService.EXTRA_WAKE_PROMPT)?.trim().orEmpty()
+    if (wakePrompt.isNotEmpty()) {
+        intent?.removeExtra(UltronWakeService.EXTRA_WAKE_PROMPT)
+        inputBox.setText(wakePrompt)
+        handlePrompt(wakePrompt)
+    }
+}
+
+fun startUltronWakeService() {
+    val intent = Intent(this, UltronWakeService::class.java).apply {
+        action = UltronWakeService.ACTION_START
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        startForegroundService(intent)
+    } else {
+        startService(intent)
+    }
+}
+
+fun stopUltronWakeService() {
+    val intent = Intent(this, UltronWakeService::class.java).apply {
+        action = UltronWakeService.ACTION_STOP
+    }
+    startService(intent)
+}
+
     }
 }
