@@ -105,7 +105,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            tts?.language = Locale("ur", "PK")
             applyVoiceMood(currentMood)
         }
     }
