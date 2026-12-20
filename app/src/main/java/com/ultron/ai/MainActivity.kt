@@ -30,6 +30,12 @@ import java.util.Locale
 
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
+    companion object {
+        // Apni API key yahan rakh sakte ho (agar empty rahe to API Setup dialog khulega)
+        private const val DEFAULT_GEMINI_API_KEY = ""
+        private const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+    }
+
     enum class PersonaMood {
         CALM, WARM, FOCUSED, CONCERNED, PLAYFUL
     }
@@ -242,6 +248,25 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         speechLauncher.launch(intent)
     }
 
+    private fun normalizeModelName(raw: String?): String {
+        val cleaned = raw
+            .orEmpty()
+            .replace("models/", "")
+            .replace(" ", "")
+            .trim()
+            .lowercase(Locale.ROOT)
+        return when {
+            cleaned.isEmpty() -> DEFAULT_GEMINI_MODEL
+            cleaned == "gemini-2.5flash" -> DEFAULT_GEMINI_MODEL
+            else -> cleaned
+        }
+    }
+
+    private fun getEffectiveApiKey(): String {
+        val savedKey = prefs.getString("api_key", "")?.trim().orEmpty()
+        return if (savedKey.isNotEmpty()) savedKey else DEFAULT_GEMINI_API_KEY.trim()
+    }
+
     private fun showApiDialog() {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -250,11 +275,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         val keyInput = EditText(this).apply {
             hint = "Gemini API Key (AIza...)"
-            setText(prefs.getString("api_key", "") ?: "")
+            setText(getEffectiveApiKey())
         }
         val modelInput = EditText(this).apply {
             hint = "Model (default: gemini-2.5-flash)"
-            setText(prefs.getString("gemini_model", "gemini-2.5-flash") ?: "gemini-2.5-flash")
+            setText(normalizeModelName(prefs.getString("gemini_model", DEFAULT_GEMINI_MODEL)))
         }
         layout.addView(keyInput)
         layout.addView(modelInput)
@@ -263,8 +288,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             .setTitle("API Setup")
             .setView(layout)
             .setPositiveButton("Save") { _, _ ->
-                val cleanModel = modelInput.text.toString().replace(" ", "").trim()
-                    .ifEmpty { "gemini-2.5-flash" }
+                val cleanModel = normalizeModelName(modelInput.text.toString())
                 prefs.edit()
                     .putString("api_key", keyInput.text.toString().trim())
                     .putString("gemini_model", cleanModel)
@@ -390,17 +414,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun sendToGemini(prompt: String) {
-        val apiKey = prefs.getString("api_key", "")?.trim().orEmpty()
+        val apiKey = getEffectiveApiKey()
         if (apiKey.isEmpty()) {
             showApiDialog()
             return
         }
 
-        val model = prefs.getString("gemini_model", "gemini-2.5-flash")
-            ?.replace(" ", "")
-            ?.trim()
-            .orEmpty()
-            .ifEmpty { "gemini-2.5-flash" }
+        val model = normalizeModelName(prefs.getString("gemini_model", DEFAULT_GEMINI_MODEL))
 
         setOrbState(UltronOrbView.State.THINKING, "THINKING...")
         replyText.text = "\"$prompt\""
