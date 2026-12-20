@@ -1,3 +1,4 @@
+
 package com.ultron.ai
 
 import android.Manifest
@@ -35,6 +36,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private val prefs by lazy { getSharedPreferences("ultron_prefs", MODE_PRIVATE) }
 
+    private val appPackages = mapOf(
+        "whatsapp" to "com.whatsapp",
+        "youtube" to "com.google.android.youtube",
+        "instagram" to "com.instagram.android",
+        "chrome" to "com.android.chrome",
+        "maps" to "com.google.android.apps.maps",
+        "camera" to "com.android.camera",
+        "settings" to "com.android.settings"
+    )
+
     private val micPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) startVoiceInput()
@@ -48,7 +59,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val spoken = matches?.firstOrNull()
                 if (!spoken.isNullOrBlank()) {
                     inputBox.setText(spoken)
-                    sendToGemini(spoken)
+                    handlePrompt(spoken)
                 }
             }
         }
@@ -83,7 +94,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val prompt = inputBox.text.toString().trim()
             if (prompt.isNotEmpty()) {
                 inputBox.setText("")
-                sendToGemini(prompt)
+                handlePrompt(prompt)
             }
         }
     }
@@ -119,6 +130,80 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             .show()
     }
 
+    private fun handlePrompt(prompt: String) {
+        val lower = prompt.lowercase(Locale.ROOT)
+
+        // 1. Save explicit memory
+        if (lower.startsWith("yaad rakho ") || lower.startsWith("remember ")) {
+            val note = prompt.substringAfter(" ").trim()
+            val memories = getMemoryList().apply { add(note) }
+            saveMemoryList(memories)
+            speakAndShow("Theek hai, maine yaad rakh liya: $note")
+            return
+        }
+
+        // 2. Local app open intent
+        for ((name, pkg) in appPackages) {
+            if (lower.contains("open $name") || lower.contains("$name kholo") || lower.contains("$name open")) {
+                val launchIntent = packageManager.getLaunchIntentForPackage(pkg)
+                if (launchIntent != null) {
+                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(launchIntent)
+                    speakAndShow("$name khol raha hoon.")
+                } else {
+                    speakAndShow("$name is device par nahi mila.")
+                }
+                return
+            }
+        }
+
+        // 3. Gemini with memory & history
+        sendToGemini(prompt)
+    }
+
+    private fun speakAndShow(text: String) {
+        statusText.text = "SPEAKING"
+        replyText.text = text
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ultron_utt")
+        statusText.text = "STANDBY"
+    }
+
+    private fun getMemoryList(): MutableList<String> {
+        val raw = prefs.getString("saved_memories", "[]") ?: "[]"
+        val arr = JSONArray(raw)
+        return MutableList(arr.length()) { i -> arr.optString(i) }
+    }
+
+    private fun saveMemoryList(list: List<String>) {
+        val trimmed = list.takeLast(20)
+        val arr = JSONArray()
+        trimmed.forEach { arr.put(it) }
+        prefs.edit().putString("saved_memories", arr.toString()).apply()
+    }
+
+    private fun appendHistory(userMsg: String, replyMsg: String) {
+        val raw = prefs.getString("chat_history", "[]") ?: "[]"
+        val arr = JSONArray(raw)
+        arr.put(JSONObject().put("role", "user").put("text", userMsg))
+        arr.put(JSONObject().put("role", "model").put("text", replyMsg))
+
+        val trimmed = JSONArray()
+        val start = maxOf(0, arr.length() - 8)
+        for (i in start until arr.length()) {
+            trimmed.put(arr.get(i))
+        }
+        prefs.edit().putString("chat_history", trimmed.toString()).apply()
+    }
+
+    private fun buildSystemPrompt(): String {
+        val memories = getMemoryList().joinToString(" | ")
+        return if (memories.isBlank()) {
+            "Tum Ultron ho. Mukhtasar aur seedha jawab do."
+        } else {
+            "Tum Ultron ho. Mukhtasar aur seedha jawab do. Saved memories: $memories"
+        }
+    }
+
     private fun sendToGemini(prompt: String) {
         val apiKey = prefs.getString("api_key", "")?.trim().orEmpty()
         if (apiKey.isEmpty()) {
@@ -138,13 +223,29 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     doOutput = true
                 }
 
+                val contents = JSONArray()
+                val historyRaw = prefs.getString("chat_history", "[]") ?: "[]"
+                val historyArr = JSONArray(historyRaw)
+                for (i in 0 until historyArr.length()) {
+                    val item = historyArr.optJSONObject(i) ?: continue
+                    contents.put(
+                        JSONObject()
+                            .put("role", item.optString("role", "user"))
+                            .put("parts", JSONArray().put(JSONObject().put("text", item.optString("text", ""))))
+                    )
+                }
+                contents.put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+                )
+
                 val body = JSONObject().apply {
-                    put("system_instruction", JSONObject().put(
-                        "parts", JSONArray().put(JSONObject().put("text", "Tum Ultron ho. Mukhtasar aur seedha jawab do."))
-                    ))
-                    put("contents", JSONArray().put(
-                        JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))
-                    ))
+                    put(
+                        "system_instruction",
+                        JSONObject().put("parts", JSONArray().put(JSONObject().put("text", buildSystemPrompt())))
+                    )
+                    put("contents", contents)
                 }
 
                 OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
@@ -166,11 +267,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     "Error: " + (json.optJSONObject("error")?.optString("message") ?: "HTTP $code")
                 }
 
+                val cleanReply = reply.trim()
+                if (code in 200..299) {
+                    appendHistory(prompt, cleanReply)
+                }
+
                 withContext(Dispatchers.Main) {
-                    statusText.text = "SPEAKING"
-                    replyText.text = reply.trim()
-                    tts?.speak(reply.trim(), TextToSpeech.QUEUE_FLUSH, null, "ultron_utt")
-                    statusText.text = "STANDBY"
+                    speakAndShow(cleanReply)
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
