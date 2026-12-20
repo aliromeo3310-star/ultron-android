@@ -495,7 +495,6 @@ override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
     handleWakeIntent(intent)
-    ensureWakePermissionsAndStart()
 }
 
 private fun handleWakeIntent(intent: Intent?) {
@@ -524,4 +523,29 @@ fun stopUltronWakeService() {
      }
      startService(intent)
    }
+         private val wakePermissionsLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { perms ->
+            val micOk = perms[Manifest.permission.RECORD_AUDIO] == true
+            if (micOk) {
+                startUltronWakeService()
+            } else {
+                replyText.text = "Wake service ke liye mic permission zaroori hai."
+            }
+        }
+
+    private fun ensureWakePermissionsAndStart() {
+        val needed = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val missing = needed.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            startUltronWakeService()
+        } else {
+            wakePermissionsLauncher.launch(missing.toTypedArray())
+        }
+    }
+
 }
