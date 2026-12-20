@@ -28,15 +28,17 @@ import java.util.Locale
 
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
+    enum class PersonaMood { CALM, WARM, FOCUSED, CONCERNED, PLAYFUL }
+
     private lateinit var statusText: TextView
     private lateinit var replyText: TextView
     private lateinit var inputBox: EditText
     private lateinit var orbBtn: UltronOrbView
     private var tts: TextToSpeech? = null
+    private var currentMood: PersonaMood = PersonaMood.WARM
 
     private val prefs by lazy { getSharedPreferences("ultron_prefs", MODE_PRIVATE) }
 
-    // Known Urdu / Roman Urdu aliases mapped to package names
     private val knownAliases = mapOf(
         "com.whatsapp" to listOf("whatsapp", "wa", "واٹس ایپ", "واٹس", "واتساپ"),
         "com.google.android.youtube" to listOf("youtube", "yt", "یوٹیوب"),
@@ -104,6 +106,37 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             tts?.language = Locale("ur", "PK")
+            applyVoiceMood(currentMood)
+        }
+    }
+
+    private fun applyVoiceMood(mood: PersonaMood) {
+        val femaleVoice = tts?.voices?.firstOrNull { v ->
+            !v.isNetworkConnectionRequired &&
+                (v.locale.language == "en" || v.locale.language == "ur") &&
+                v.name.contains("female", ignoreCase = true)
+        }
+        if (femaleVoice != null) tts?.voice = femaleVoice
+
+        when (mood) {
+            PersonaMood.WARM -> { tts?.setPitch(1.18f); tts?.setSpeechRate(0.98f) }
+            PersonaMood.CONCERNED -> { tts?.setPitch(1.10f); tts?.setSpeechRate(0.90f) }
+            PersonaMood.FOCUSED -> { tts?.setPitch(1.06f); tts?.setSpeechRate(1.06f) }
+            PersonaMood.PLAYFUL -> { tts?.setPitch(1.22f); tts?.setSpeechRate(1.05f) }
+            PersonaMood.CALM -> { tts?.setPitch(1.15f); tts?.setSpeechRate(1.00f) }
+        }
+    }
+
+    private fun detectMood(text: String): PersonaMood {
+        val lower = text.lowercase(Locale.ROOT)
+        return when {
+            lower.contains("thak") || lower.contains("stress") || lower.contains("ghussa") || lower.contains("masla") ->
+                PersonaMood.CONCERNED
+            lower.contains("open") || lower.contains("kholo") || lower.contains("کھولو") || lower.contains("launch") ->
+                PersonaMood.FOCUSED
+            lower.contains("mazak") || lower.contains("joke") || lower.contains("funny") ->
+                PersonaMood.PLAYFUL
+            else -> PersonaMood.WARM
         }
     }
 
@@ -113,6 +146,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun startVoiceInput() {
+        tts?.stop()
         setOrbState(UltronOrbView.State.LISTENING, "LISTENING...")
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -139,8 +173,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun handlePrompt(prompt: String) {
         val lower = prompt.lowercase(Locale.ROOT)
+        currentMood = detectMood(lower)
+        applyVoiceMood(currentMood)
 
-        // 1. Save explicit memory
         if (lower.startsWith("yaad rakho ") || lower.startsWith("remember ")) {
             val note = prompt.substringAfter(" ").trim()
             val memories = getMemoryList().apply { add(note) }
@@ -149,7 +184,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             return
         }
 
-        // 2. Show saved memory
         if (lower.contains("kya yaad hai") || lower.contains("memory dikhao") || lower.contains("کیا یاد ہے")) {
             val list = getMemoryList()
             if (list.isEmpty()) speakAndShow("Abhi koi memory save nahi hai.")
@@ -157,31 +191,33 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             return
         }
 
-        // 3. Dynamic All-Apps Launcher (Urdu + Roman Urdu + English)
+        if (lower.contains("memory bhool jao") || lower.contains("clear memory")) {
+            prefs.edit().remove("saved_memories").apply()
+            speakAndShow("Saved memory clear kar di hai.")
+            return
+        }
+
         val triggers = listOf("open", "kholo", "khol", "launch", "start", "کھولو", "کھول")
         if (triggers.any { lower.contains(it) }) {
             if (tryLaunchApp(lower)) return
         }
 
-        // 4. Gemini with memory & history
         sendToGemini(prompt)
     }
 
     private fun tryLaunchApp(lowerPrompt: String): Boolean {
-        // First check known aliases (Urdu / Roman Urdu / English)
         for ((pkg, aliases) in knownAliases) {
             if (aliases.any { lowerPrompt.contains(it) }) {
                 val intent = packageManager.getLaunchIntentForPackage(pkg)
                 if (intent != null) {
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     startActivity(intent)
-                    speakAndShow("${aliases.first().replaceFirstChar { it.uppercase() }} khol raha hoon.")
+                    speakAndShow("${aliases.first().replaceFirstChar { it.uppercase() }} khol rahi hoon.")
                     return true
                 }
             }
         }
 
-        // Then scan all installed launchable apps on the device
         val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
         }
@@ -194,12 +230,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 if (launchIntent != null) {
                     launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     startActivity(launchIntent)
-                    speakAndShow("$label khol raha hoon.")
+                    speakAndShow("$label khol rahi hoon.")
                     return true
                 }
             }
         }
-
         return false
     }
 
@@ -241,11 +276,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun buildSystemPrompt(): String {
         val memories = getMemoryList().joinToString(" | ")
-        return if (memories.isBlank()) {
-            "Tum Ultron ho. Mukhtasar aur seedha jawab do."
-        } else {
-            "Tum Ultron ho. Mukhtasar aur seedha jawab do. Saved memories: $memories"
-        }
+        val base = """
+            Tum ek female AI assistant ho (Ultron). Tumhara lehja warm, attentive,
+            thora sharp aur natural hai; Roman Urdu, Urdu aur English mein user ke mutabiq jawab do.
+            Apne asli insani jazbat ya dil ka dawa mat karo, lekin baat karte waqt empathy, care aur
+            mahaul ke mutabiq expressive raho. Mukhtasar aur seedha jawab do.
+            Current mood style: ${currentMood.name}.
+        """.trimIndent()
+        return if (memories.isBlank()) base else "$base Saved memories: $memories"
     }
 
     private fun sendToGemini(prompt: String) {
