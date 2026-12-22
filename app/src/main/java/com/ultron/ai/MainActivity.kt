@@ -120,8 +120,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         }
         handleWakeIntent(intent)
-    }
         ensureWakePermissionsAndStart()
+    }
+    
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             ttsReady = true
