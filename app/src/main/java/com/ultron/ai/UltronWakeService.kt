@@ -79,7 +79,7 @@ class UltronWakeService : Service() {
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
         }
-          var isExpectingCommand=false
+        
         isListening = true
         try {
             recognizer?.startListening(intent)
@@ -104,7 +104,7 @@ class UltronWakeService : Service() {
             .replace(Regex("(?i)\\bultron\\b"), "")
             .trim()
             .ifEmpty { cleanSpoken }
-        isExpectingCommand=true
+    
     }
 
     private val listener = object : RecognitionListener {
@@ -166,35 +166,35 @@ class UltronWakeService : Service() {
     }
 
     private fun buildNotification(text: String): Notification {
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            openIntent,
-            PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val stopIntent = Intent(this, UltronWakeService::class.java).apply {
-            action = ACTION_STOP
-        }
-        val stopPendingIntent = PendingIntent.getService(
-            this,
-            1,
-            stopIntent,
-            PendingIntent.FLAG_IMMUTABLE
-        )
-
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Ultron Wake Service")
-            .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentIntent(pendingIntent)
-            .addAction(0, "Stop", stopPendingIntent)
-            .setOngoing(true)
-            .build()
+    val openIntent = Intent(this, MainActivity::class.java).apply {
+        addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
     }
+    val pendingIntent = PendingIntent.getActivity(
+        this,
+        0,
+        openIntent,
+        PendingIntent.FLAG_IMMUTABLE
+    )
+
+    val stopIntent = Intent(this, UltronWakeService::class.java).apply {
+        action = ACTION_STOP
+    }
+    val stopPendingIntent = PendingIntent.getService(
+        this,
+        1,
+        stopIntent,
+        PendingIntent.FLAG_IMMUTABLE
+    )
+
+    return NotificationCompat.Builder(this, CHANNEL_ID)
+        .setContentTitle("Ultron Wake Service")
+        .setContentText(text)
+        .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+        .setContentIntent(pendingIntent)
+        .addAction(0, "Stop", stopPendingIntent)
+        .setOngoing(true)
+        .build()
+}
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
