@@ -175,12 +175,7 @@ val pendingIntent = PendingIntent.getActivity(
         0,
         openIntent,
         PendingIntent.FLAG_IMMUTABLE
-)
-
-return NotificationCompat.Builder(—
-                                  
-
-    return NotificationCompat.Builder(this, CHANNEL_ID)
+    
         .setContentTitle("Ultron Wake Service")
         .setContentText(text)
         .setSmallIcon(android.R.drawable.ic_btn_speak_now)
