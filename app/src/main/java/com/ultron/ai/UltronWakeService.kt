@@ -105,11 +105,8 @@ class UltronWakeService : Service() {
             .trim()
             .ifEmpty { cleanSpoken }
 
-        val launchIntent = Intent(this@UltronWakeService, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            putExtra(EXTRA_WAKE_PROMPT, cleanedPrompt)
-        }
-        startActivity(launchIntent)
+        private var isExpectingCommand=false
+        isExpectingCommand=true
     }
 
     private val listener = object : RecognitionListener {
