@@ -60,7 +60,7 @@ class UltronWakeService : Service() {
         if (!isRunning || isListening) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             updateNotification("Speech recognizer unavailable")
-            scheduleRestart(4000L)
+        
             return
         }
 
