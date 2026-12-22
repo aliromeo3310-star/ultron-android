@@ -14,6 +14,7 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import com.ultron.ai.MainActivity
 import androidx.core.app.NotificationCompat
 
 class UltronWakeService : Service() {
