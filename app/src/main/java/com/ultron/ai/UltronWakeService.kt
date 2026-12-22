@@ -167,19 +167,18 @@ class UltronWakeService : Service() {
     }
 
     private fun buildNotification(text: String): Notification {
-    val openIntent = Intent(this, MainActivity::class.java).apply {
-    addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-}
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+    addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)}
 
-    val stopIntent = Intent(this, UltronWakeService::class.java).apply {
-        action = ACTION_STOP
-    }
-    val stopPendingIntent = PendingIntent.getService(
+val pendingIntent = PendingIntent.getActivity(
         this,
-        1,
-        stopIntent,
+        0,
+        openIntent,
         PendingIntent.FLAG_IMMUTABLE
-    )
+)
+
+return NotificationCompat.Builder(—
+                                  
 
     return NotificationCompat.Builder(this, CHANNEL_ID)
         .setContentTitle("Ultron Wake Service")
