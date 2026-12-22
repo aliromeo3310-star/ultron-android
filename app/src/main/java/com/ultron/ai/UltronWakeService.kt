@@ -168,12 +168,8 @@ class UltronWakeService : Service() {
 
     private fun buildNotification(text: String): Notification {
     val openIntent = Intent(this, MainActivity::class.java).apply {
-        addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-    }
-    val pendingIntent = PendingIntent.getActivity(
-        this,
-        0,
-        openIntent,
+    addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+}
         PendingIntent.FLAG_IMMUTABLE
     )
 
