@@ -170,8 +170,6 @@ class UltronWakeService : Service() {
     val openIntent = Intent(this, MainActivity::class.java).apply {
     addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
 }
-        PendingIntent.FLAG_IMMUTABLE
-    )
 
     val stopIntent = Intent(this, UltronWakeService::class.java).apply {
         action = ACTION_STOP
