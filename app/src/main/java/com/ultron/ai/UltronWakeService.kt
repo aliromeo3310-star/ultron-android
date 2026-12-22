@@ -79,7 +79,7 @@ class UltronWakeService : Service() {
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
         }
-
+         private var isExpectingCommand=false
         isListening = true
         try {
             recognizer?.startListening(intent)
@@ -104,8 +104,6 @@ class UltronWakeService : Service() {
             .replace(Regex("(?i)\\bultron\\b"), "")
             .trim()
             .ifEmpty { cleanSpoken }
-
-        private var isExpectingCommand=false
         isExpectingCommand=true
     }
 
