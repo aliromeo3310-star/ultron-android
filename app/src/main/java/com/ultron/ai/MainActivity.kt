@@ -1,4 +1,4 @@
-package com.ultron.app
+package com.ultron.ai
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
