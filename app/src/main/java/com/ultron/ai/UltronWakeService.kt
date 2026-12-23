@@ -165,17 +165,19 @@ class UltronWakeService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         manager?.notify(NOTIF_ID, buildNotification(text))
     }
+      private fun buildNotification(text: String): Notification {
+    val openIntent = Intent(this, MainActivity::class.java).apply {
+        addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    }
 
-    private fun buildNotification(text: String): Notification {
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-    addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)}
-
-val pendingIntent = PendingIntent.getActivity(
+    val pendingIntent = PendingIntent.getActivity(
         this,
         0,
         openIntent,
         PendingIntent.FLAG_IMMUTABLE
-    
+    )
+
+    return NotificationCompat.Builder(this, CHANNEL_ID)
         .setContentTitle("Ultron Wake Service")
         .setContentText(text)
         .setSmallIcon(android.R.drawable.ic_btn_speak_now)
@@ -184,7 +186,7 @@ val pendingIntent = PendingIntent.getActivity(
         .setOngoing(true)
         .build()
 }
-
+      
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(NotificationManager::class.java)
