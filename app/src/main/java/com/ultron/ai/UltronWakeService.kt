@@ -1,5 +1,5 @@
 package com.ultron.ai
-import com.ultron.app.MainActivity
+import com.ultron.ai.MainActivity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
