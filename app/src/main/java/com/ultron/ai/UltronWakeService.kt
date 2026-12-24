@@ -181,7 +181,6 @@ class UltronWakeService : Service() {
         .setContentText(text)
         .setSmallIcon(android.R.drawable.ic_btn_speak_now)
         .setContentIntent(pendingIntent)
-        .addAction(0, "Stop", stopPendingIntent)
         .setOngoing(true)
         .build()
 }
