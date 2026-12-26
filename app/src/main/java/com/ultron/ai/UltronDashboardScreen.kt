@@ -19,9 +19,9 @@ import androidx.compose.ui.unit.sp
 fun UltronDashboardScreen(
     viewModel: UltronViewModel
 ) {
-    val soulMode by viewModel.soulMode.collectAsState(initial = ....)
-    val messages by viewModel.messages.collectAsState(initial = ....)
-    val memories by viewModel.memories.collectAsState(initial = ....)
+    val soulMode by viewModel.soulMode.collectAsState
+    val messages by viewModel.messages.collectAsState
+    val memories by viewModel.memories.collectAsState
 
     var newText by remember { mutableStateOf("") }
 
