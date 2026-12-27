@@ -11,6 +11,7 @@ import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,15 +23,23 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.random.Random
 
 class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
@@ -48,21 +57,50 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         setContent {
             val scope = rememberCoroutineScope()
             var orbState by remember { mutableStateOf(UltronOrbView.State.STANDBY) }
-            var transcript by remember { mutableStateOf(if (initialPrompt.isNotBlank()) initialPrompt else "Awaiting voice input...") }
-            var replyText by remember { mutableStateOf("ULTRON HUD ONLINE // SAY COMMAND") }
+            var transcript by remember { mutableStateOf(if (initialPrompt.isNotBlank()) initialPrompt else "awaiting_voice_stream...") }
+            var replyText by remember { mutableStateOf("ROOT ACCESS GRANTED // SPEAK COMMAND") }
+            var micLevel by remember { mutableFloatStateOf(0.15f) }
+            var cursorOn by remember { mutableStateOf(true) }
+            var isUnlocked by remember {
+                mutableStateOf(!(UltronVoiceLock.isEnabled(this@HackerPopupActivity) && UltronVoiceLock.hasVoiceprint(this@HackerPopupActivity)))
+            }
+            var isVerifying by remember { mutableStateOf(false) }
+
+            val modeLabel = remember {
+                val offlineOnly = UltronPrefs.isOfflineOnly(this@HackerPopupActivity)
+                val hasKey = UltronPrefs.getApiKey(this@HackerPopupActivity).isNotBlank()
+                when {
+                    offlineOnly || !agent.isOnline() -> "OFFLINE // LOCAL CORE"
+                    hasKey -> "ONLINE // GEMINI AI"
+                    else -> "ONLINE // WEB ENGINE"
+                }
+            }
+
+            fun stamp(msg: String): String {
+                val t = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+                return "[$t] $msg"
+            }
+
             val logs = remember {
                 mutableStateListOf(
-                    "[BOOT] NEURAL HUD INITIALIZED",
-                    "[MODE] ${if (UltronPrefs.isOfflineOnly(this)) "OFFLINE ONLY" else if (agent.isOnline()) "ONLINE + OFFLINE" else "OFFLINE"}",
-                    "[VOICE] MIC & TTS READY"
+                    stamp("[BOOT] ULTRON@ROOT NEURAL HUD v2.0"),
+                    stamp("[NET ] $modeLabel"),
+                    stamp("[AUTH] ${if (isUnlocked) "BIOMETRIC BYPASS / OPEN" else "VOICE LOCK ACTIVE"}")
                 )
             }
 
+            LaunchedEffect(Unit) {
+                while (true) {
+                    delay(480L)
+                    cursorOn = !cursorOn
+                }
+            }
+
             fun runCommand(cmd: String) {
-                if (cmd.isBlank()) return
+                if (cmd.isBlank() || !isUnlocked) return
                 transcript = cmd
                 orbState = UltronOrbView.State.THINKING
-                logs.add("[CMD] > $cmd")
+                logs.add(stamp("[CMD ] > $cmd"))
                 val memories = UltronPrefs.loadMemories(this@HackerPopupActivity)
                 val msgs = UltronPrefs.loadMessages(this@HackerPopupActivity).toMutableList()
                 msgs.add(ChatMessage(System.currentTimeMillis().toString(), "You", cmd, System.currentTimeMillis()))
@@ -70,7 +108,7 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 scope.launch {
                     val res = agent.processCommand(cmd, UltronPrefs.getSoulMode(this@HackerPopupActivity), memories)
                     replyText = res.text
-                    logs.add(res.logLine)
+                    logs.add(stamp(res.logLine))
                     msgs.add(ChatMessage((System.currentTimeMillis() + 1).toString(), "Ultron", res.text, System.currentTimeMillis()))
                     UltronPrefs.saveMessages(this@HackerPopupActivity, msgs)
                     res.savedMemory?.let {
@@ -82,14 +120,15 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
 
             fun startListening() {
+                if (!isUnlocked) return
                 if (ContextCompat.checkSelfPermission(this@HackerPopupActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                    replyText = "Grant Microphone permission in Settings."
-                    logs.add("[ERR] RECORD_AUDIO missing")
+                    replyText = "ERR: RECORD_AUDIO permission required in Settings."
+                    logs.add(stamp("[ERR ] MIC_ACCESS_DENIED"))
                     return
                 }
                 if (!SpeechRecognizer.isRecognitionAvailable(this@HackerPopupActivity)) {
-                    replyText = "Speech recognizer unavailable on this device."
-                    logs.add("[ERR] SpeechRecognizer unavailable")
+                    replyText = "ERR: SpeechRecognizer unavailable."
+                    logs.add(stamp("[ERR ] STT_ENGINE_MISSING"))
                     return
                 }
                 speechRecognizer?.destroy()
@@ -97,17 +136,21 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     setRecognitionListener(object : RecognitionListener {
                         override fun onReadyForSpeech(params: Bundle?) {
                             orbState = UltronOrbView.State.LISTENING
-                            logs.add("[MIC] LISTENING...")
+                            logs.add(stamp("[MIC ] STREAM_OPEN :: LISTENING"))
                         }
                         override fun onBeginningOfSpeech() {}
-                        override fun onRmsChanged(rmsdB: Float) {}
+                        override fun onRmsChanged(rmsdB: Float) {
+                            micLevel = ((rmsdB + 2f) / 12f).coerceIn(0.08f, 1.0f)
+                        }
                         override fun onBufferReceived(buffer: ByteArray?) {}
                         override fun onEndOfSpeech() {
                             orbState = UltronOrbView.State.THINKING
+                            micLevel = 0.18f
                         }
                         override fun onError(error: Int) {
                             orbState = UltronOrbView.State.STANDBY
-                            logs.add("[MIC] Retry needed (code $error)")
+                            micLevel = 0.12f
+                            logs.add(stamp("[MIC ] RETRY_SIGNAL (code=$error)"))
                         }
                         override fun onResults(results: Bundle?) {
                             val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
@@ -124,9 +167,10 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         override fun onEvent(eventType: Int, params: Bundle?) {}
                     })
                 }
+                val langTag = UltronPrefs.getLanguageTag(this@HackerPopupActivity)
                 val recIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, UltronPrefs.getLanguageTag(this@HackerPopupActivity).let { if (it == "auto") Locale.getDefault().toLanguageTag() else it })
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (langTag == "auto") Locale.getDefault().toLanguageTag() else langTag)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     if (UltronPrefs.isOfflineOnly(this@HackerPopupActivity) || !agent.isOnline()) {
                         putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
@@ -134,134 +178,214 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
                 speechRecognizer?.startListening(recIntent)
             }
-            var isUnlocked by remember { mutableStateOf(!(UltronVoiceLock.isEnabled(this@HackerPopupActivity) && UltronVoiceLock.hasVoiceprint(this@HackerPopupActivity))) }
-            var isVerifying by remember { mutableStateOf(false) }
-            fun verifyVoice() { if (ContextCompat.checkSelfPermission(this@HackerPopupActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { replyText = "Grant Microphone permission in Settings."; logs.add("[LOCK] RECORD_AUDIO missing"); return }; isVerifying = true; orbState = UltronOrbView.State.THINKING; replyText = "Speak for 2 seconds to verify your voice..."; logs.add("[LOCK] Sampling voiceprint..."); scope.launch { val (matched, score) = UltronVoiceLock.verify(this@HackerPopupActivity); isVerifying = false; val pct = (score * 100).toInt(); if (matched) { isUnlocked = true; logs.add("[LOCK] VERIFIED ($pct%) - UNLOCKED"); replyText = "Voice verified. Listening..."; startListening() } else { orbState = UltronOrbView.State.STANDBY; logs.add("[LOCK] MISMATCH ($pct%) - ACCESS DENIED"); replyText = "Voice did not match ($pct%). Tap VERIFY VOICE to retry." } } }
+
+            fun verifyVoice() {
+                if (ContextCompat.checkSelfPermission(this@HackerPopupActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    replyText = "Grant Microphone permission in Settings."
+                    logs.add(stamp("[LOCK] RECORD_AUDIO missing"))
+                    return
+                }
+                isVerifying = true
+                orbState = UltronOrbView.State.THINKING
+                replyText = "SPEAK 2 SECONDS TO VERIFY VOICEPRINT..."
+                logs.add(stamp("[LOCK] SAMPLING VOICE VECTOR..."))
+                scope.launch {
+                    val (matched, score) = UltronVoiceLock.verify(this@HackerPopupActivity)
+                    isVerifying = false
+                    val pct = (score * 100).toInt()
+                    if (matched) {
+                        isUnlocked = true
+                        logs.add(stamp("[LOCK] MATCH=${pct}% :: ACCESS GRANTED"))
+                        replyText = "IDENTITY VERIFIED. LISTENING..."
+                        startListening()
+                    } else {
+                        orbState = UltronOrbView.State.STANDBY
+                        logs.add(stamp("[LOCK] MATCH=${pct}% :: ACCESS DENIED"))
+                        replyText = "VOICE MISMATCH ($pct%). TAP VERIFY TO RETRY."
+                    }
+                }
+            }
+
             LaunchedEffect(Unit) {
-                if (!isUnlocked) { verifyVoice() } else if (initialPrompt.isNotBlank() && !initialPrompt.equals("ultron", ignoreCase = true)) {
+                if (!isUnlocked) {
+                    verifyVoice()
+                } else if (initialPrompt.isNotBlank() && !initialPrompt.equals("ultron", ignoreCase = true)) {
                     runCommand(initialPrompt)
                 } else {
                     startListening()
                 }
             }
 
-            val green = Color(0xFF00FF66)
-            val cyan = Color(0xFF28E6FF)
-            val bg = Color(0xE8020705)
+            val matrixGreen = Color(0xFF00FF41)
+            val darkGreen = Color(0xFF003B14)
+            val cyan = Color(0xFF00F0FF)
+            val alertRed = Color(0xFFFF3355)
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(bg)
-                    .padding(16.dp),
-                contentAlignment = Alignment.Center
+                    .background(Color(0xF5010502))
             ) {
-                Surface(
+                // Full-screen animated Matrix falling code rain background
+                MatrixRainBackground(color = matrixGreen)
+
+                // Subtle CRT scanline overlay
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    var y = 0f
+                    while (y < size.height) {
+                        drawLine(
+                            color = Color.Black.copy(alpha = 0.28f),
+                            start = Offset(0f, y),
+                            end = Offset(size.width, y),
+                            strokeWidth = 2f
+                        )
+                        y += 6f
+                    }
+                }
+
+                // Foreground Hacker Terminal HUD
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight(0.86f),
-                    shape = RoundedCornerShape(18.dp),
-                    color = Color(0xFF040D0A),
-                    border = BorderStroke(1.5.dp, green)
+                        .fillMaxSize()
+                        .padding(14.dp)
+                        .border(1.5.dp, matrixGreen.copy(alpha = 0.85f), RoundedCornerShape(8.dp))
+                        .background(Color(0xB8020A04), RoundedCornerShape(8.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(
+                    // Terminal Title Bar
+                    Row(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.SpaceBetween
+                            .fillMaxWidth()
+                            .border(1.dp, matrixGreen.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                            .background(darkGreen.copy(alpha = 0.55f))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text(
-                                    text = "ULTRON // LIVE HUD",
-                                    color = green,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp
-                                )
-                                Text(
-                                    text = if (agent.isOnline() && !UltronPrefs.isOfflineOnly(this@HackerPopupActivity)) "STATUS: ONLINE+OFFLINE" else "STATUS: OFFLINE CORE",
-                                    color = cyan,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp
-                                )
-                            }
+                        Column {
                             Text(
-                                text = "[ X ]",
-                                color = Color(0xFFFF4D6D),
+                                text = "┌─[ ULTRON@ROOT://LIVE-HUD ]",
+                                color = matrixGreen,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier
-                                    .border(1.dp, Color(0xFFFF4D6D), RoundedCornerShape(6.dp))
-                                    .clickable { finish() }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "└─$modeLabel",
+                                color = cyan,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp
                             )
                         }
-
-                        Box(
+                        Text(
+                            text = "[EXIT]",
+                            color = alertRed,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(190.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            AndroidView(
-                                factory = { ctx -> UltronOrbView(ctx) },
-                                update = { view -> view.state = orbState },
-                                modifier = Modifier
-                                    .size(180.dp)
-                                    .clickable { if (isUnlocked) startListening() else verifyVoice() }
+                                .border(1.dp, alertRed, RoundedCornerShape(4.dp))
+                                .clickable { finish() }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+
+                    // Orb + Live Audio Equalizer Waveform
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        AndroidView(
+                            factory = { ctx -> UltronOrbView(ctx) },
+                            update = { view -> view.state = orbState },
+                            modifier = Modifier
+                                .size(148.dp)
+                                .clickable { if (!isUnlocked) verifyVoice() else startListening() }
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        HackerWaveformBars(
+                            level = if (orbState == UltronOrbView.State.LISTENING || orbState == UltronOrbView.State.SPEAKING) micLevel else 0.14f,
+                            color = if (orbState == UltronOrbView.State.LISTENING) alertRed else matrixGreen
+                        )
+                    }
+
+                    // Live Prompt / Output Terminal Panel
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Color(0xCC031107),
+                        border = BorderStroke(1.dp, matrixGreen.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text(
+                                text = "root@user:~$ $transcript${if (cursorOn) "█" else " "}",
+                                color = cyan,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                maxLines = 2
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "ultron@core:> $replyText",
+                                color = matrixGreen,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
+                    }
 
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            color = Color(0xFF071612),
-                            border = BorderStroke(1.dp, cyan.copy(alpha = 0.6f)),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text("INPUT > $transcript", color = cyan, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text("ULTRON > $replyText", color = green, fontFamily = FontFamily.Monospace, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            }
+                    // Scrolling System Log Console
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(vertical = 8.dp)
+                            .background(Color(0xD9010703), RoundedCornerShape(6.dp))
+                            .border(1.dp, matrixGreen.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+                            .padding(8.dp)
+                    ) {
+                        items(logs.takeLast(14)) { line ->
+                            Text(
+                                text = line,
+                                color = matrixGreen.copy(alpha = 0.9f),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp
+                            )
                         }
+                    }
 
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                                .padding(vertical = 10.dp)
-                                .background(Color(0xFF020806), RoundedCornerShape(8.dp))
-                                .border(1.dp, green.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-                                .padding(8.dp)
+                    // Bottom Action Bar
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { if (!isUnlocked) verifyVoice() else startListening() },
+                            enabled = !isVerifying,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(4.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = matrixGreen, contentColor = Color.Black)
                         ) {
-                            items(logs.takeLast(12)) { line ->
-                                Text(line, color = green.copy(alpha = 0.85f), fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                            }
+                            Text(
+                                text = if (!isUnlocked) "VERIFY VOICE" else "LISTEN NOW",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        OutlinedButton(
+                            onClick = { finish() },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(4.dp),
+                            border = BorderStroke(1.dp, cyan)
                         ) {
-                            Button(
-                                onClick = { if (isUnlocked) startListening() else verifyVoice() },
-                                modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.buttonColors(containerColor = green, contentColor = Color.Black)
-                            ) {
-                                Text(if (isUnlocked) "LISTEN NOW" else "VERIFY VOICE", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
-                            }
-                            OutlinedButton(
-                                onClick = { finish() },
-                                modifier = Modifier.weight(1f),
-                                border = BorderStroke(1.dp, cyan)
-                            ) {
-                                Text("HIDE HUD", color = cyan, fontFamily = FontFamily.Monospace)
-                            }
+                            Text(
+                                text = "TERMINATE",
+                                color = cyan,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
@@ -271,9 +395,10 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            val target = UltronPrefs.getLocale(this)
-            val res = tts?.setLanguage(target)
-            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) tts?.language = Locale.US
+            val res = tts?.setLanguage(UltronPrefs.getLocale(this))
+            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                tts?.language = Locale.US
+            }
         }
     }
 
@@ -283,4 +408,88 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         tts?.shutdown()
         super.onDestroy()
     }
+}
+
+@Composable
+private fun MatrixRainBackground(color: Color) {
+    val glyphs = "01アイウエオカキクケコサシスセソタチツテト#$%&*+<>/"
+    val columns = 24
+    val drops = remember { MutableList(columns) { Random.nextInt(0, 40) } }
+    var tick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(75L)
+            for (i in drops.indices) {
+                drops[i] = (drops[i] + 1) % 44
+                if (Random.nextFloat() < 0.06f) drops[i] = 0
+            }
+            tick++
+        }
+    }
+
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val currentTick = tick // trigger redraw
+        val colW = size.width / columns
+        val rowH = 38f
+        val paint = android.graphics.Paint().apply {
+            isAntiAlias = true
+            textSize = 26f
+            typeface = android.graphics.Typeface.MONOSPACE
+        }
+        drawIntoCanvas { canvas ->
+            for (c in 0 until columns) {
+                val head = drops[c]
+                for (trail in 0 until 8) {
+                    val row = head - trail
+                    if (row < 0) continue
+                    val y = row * rowH
+                    if (y > size.height) continue
+                    val ch = glyphs[abs(c * 31 + row * 17 + currentTick) % glyphs.length].toString()
+                    val alpha = if (trail == 0) 220 else (170 - trail * 20).coerceAtLeast(15)
+                    paint.color = android.graphics.Color.argb(
+                        alpha,
+                        (color.red * 255).toInt(),
+                        (color.green * 255).toInt(),
+                        (color.blue * 255).toInt()
+                    )
+                    canvas.nativeCanvas.drawText(ch, c * colW + 4f, y, paint)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HackerWaveformBars(level: Float, color: Color) {
+    val bars = 18
+    var phase by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(90L)
+            phase++
+        }
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth(0.8f)
+            .height(26.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        for (i in 0 until bars) {
+            val wave = ((sinLike(i + phase) * level) * 22f + 4f).coerceIn(4f, 24f)
+            Box(
+                modifier = Modifier
+                    .width(5.dp)
+                    .height(wave.dp)
+                    .background(color.copy(alpha = 0.85f), RoundedCornerShape(2.dp))
+            )
+        }
+    }
+}
+
+private fun sinLike(x: Int): Float {
+    val v = kotlin.math.sin(x * 0.8).toFloat()
+    return abs(v)
 }
