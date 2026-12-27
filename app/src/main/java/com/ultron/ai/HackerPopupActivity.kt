@@ -153,6 +153,7 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         }
                         override fun onError(error: Int) {
                             micLevel = 0.12f
+if (!isMicActive) return
                             if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                                 orbState = UltronOrbView.State.STANDBY
                                 logs.add(stamp("[MIC ] Sun nahi paya — dubara bolein"))
