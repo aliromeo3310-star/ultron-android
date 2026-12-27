@@ -395,10 +395,7 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            val res = tts?.setLanguage(UltronPrefs.getLocale(this))
-            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                tts?.language = Locale.US
-            }
+            UltronVoiceHelper.configureNaturalVoice(this, tts)
         }
     }
     override fun onResume() {
