@@ -49,4 +49,6 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    androidTestImplementation("com.atiurin:ultron-compose:2.6.6")
+    androidTestImplementation("com.atiurin:ultron-android:2.6.6")
 }
