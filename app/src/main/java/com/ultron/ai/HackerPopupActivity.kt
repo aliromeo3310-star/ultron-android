@@ -8,6 +8,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
@@ -46,6 +47,8 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var speechRecognizer: SpeechRecognizer? = null
     private lateinit var agent: UltronAgentEngine
+    private var isPopupActive = false
+    private var restartListeningAction: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -172,9 +175,6 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (langTag == "auto") Locale.getDefault().toLanguageTag() else langTag)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    if (UltronPrefs.isOfflineOnly(this@HackerPopupActivity)) {
-                        putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-                    }
                 }
                 speechRecognizer?.startListening(recIntent)
             }
@@ -207,6 +207,7 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
 
             LaunchedEffect(Unit) {
+                restartListeningAction = { if (isPopupActive) startListening() }
                 if (!isUnlocked) {
                     verifyVoice()
                 } else if (initialPrompt.isNotBlank() && !initialPrompt.equals("ultron", ignoreCase = true)) {
@@ -397,10 +398,28 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             UltronVoiceHelper.configureNaturalVoice(this, tts)
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) {
+                    if (utteranceId == "ultron_popup" && isPopupActive) {
+                        window.decorView.postDelayed({
+                            if (isPopupActive) restartListeningAction?.invoke()
+                        }, 600L)
+                    }
+                }
+                override fun onError(utteranceId: String?) {
+                    if (utteranceId == "ultron_popup" && isPopupActive) {
+                        window.decorView.postDelayed({
+                            if (isPopupActive) restartListeningAction?.invoke()
+                        }, 600L)
+                    }
+                }
+            })
         }
     }
     override fun onResume() {
         super.onResume()
+        isPopupActive = true
         if (UltronPrefs.isWakeEnabled(this)) {
             startService(Intent(this, UltronWakeService::class.java).apply {
                 action = UltronWakeService.ACTION_PAUSE
@@ -409,6 +428,7 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun onPause() {
+        isPopupActive = false
         if (UltronPrefs.isWakeEnabled(this)) {
             startService(Intent(this, UltronWakeService::class.java).apply {
                 action = UltronWakeService.ACTION_RESUME
@@ -418,6 +438,7 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
+        isPopupActive = false
         speechRecognizer?.destroy()
         tts?.stop()
         tts?.shutdown()
