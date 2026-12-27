@@ -1,1 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Ultron 3D VRM Hologram</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; font-family: monospace; }
+  canvas { display: block; width: 100% !important; height: 100% !important; }
+  #status {
+    position: fixed; left: 50%; bottom: 6px; transform: translateX(-50%);
+    font-size: 10px; letter-spacing: 0.12em; color: #00f0ff;
+    background: rgba(2, 14, 18, 0.72); border: 1px solid rgba(0, 240, 255, 0.55);
+    padding: 3px 10px; border-radius: 999px; white-space: nowrap; pointer-events: none; z-index: 10;
+  }
+  #loader {
+    position: fixed; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; color: #00f0ff;
+    font-size: 10px; letter-spacing: 0.1em; gap: 8px; pointer-events: none; z-index: 9;
+  }
+  .ring {
+    width: 42px; height: 42px; border-radius: 50%;
+    border: 2px solid rgba(0, 240, 255, 0.2); border-top-color: #00f0ff;
+    animation: spin 1s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/",
+    "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3/lib/three-vrm.module.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="loader">
+  <div class="ring"></div>
+  <div id="loaderText">LOADING 3D AVATAR 0%</div>
+</div>
+<div id="status">INIT // CARING</div>
 
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+
+const DEFAULT_VRM_URL = 'https://raw.githubusercontent.com/madjin/vrm-samples/master/vroid/stable/AvatarSample_A.vrm';
+
+let currentState = 'IDLE';
+let currentEmotion = 'CARING';
+let currentVrm = null;
+
+const loaderEl = document.getElementById('loader');
+const loaderText = document.getElementById('loaderText');
+const statusEl = document.getElementById('status');
+
+const emoColors = {
+  CARING: { rim: 0x00f0ff, fill: 0xa78bfa, css: '#00f0ff', vrmExpr: 'relaxed' },
+  HAPPY:  { rim: 0x4adeff, fill: 0xfde047, css: '#4adeff', vrmExpr: 'happy' },
+  SAD:    { rim: 0x60a5fa, fill: 0x4f46e5, css: '#60a5fa', vrmExpr: 'sad' },
+  ANGRY:  { rim: 0xfb7185, fill: 0xf43f5e, css: '#fb7185', vrmExpr: 'angry' }
+};
+
+function updateStatus() {
+  const cfg = emoColors[currentEmotion] || emoColors.CARING;
+  statusEl.textContent = `${currentState} // ${currentEmotion}`;
+  statusEl.style.color = cfg.css;
+  statusEl.style.borderColor = cfg.css;
+}
+
+window.setUltronState = function(state) {
+  currentState = String(state || 'IDLE').toUpperCase();
+  updateStatus();
+};
+
+window.setUltronEmotion = function(emotion) {
+  const key = String(emotion || 'CARING').toUpperCase();
+  currentEmotion = emoColors[key] ? key : 'CARING';
+  const cfg = emoColors[currentEmotion];
+  rimLight.color.setHex(cfg.rim);
+  fillLight.color.setHex(cfg.fill);
+  holoRingMat.color.setHex(cfg.rim);
+  updateStatus();
+};
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(26, window.innerWidth / window.innerHeight, 0.1, 20.0);
+camera.position.set(0.0, 1.46, 0.92);
+camera.lookAt(0.0, 1.42, 0.0);
+
+const keyLight = new THREE.DirectionalLight(0xffffff, 1.65);
+keyLight.position.set(0.8, 2.1, 1.8);
+scene.add(keyLight);
+
+const rimLight = new THREE.DirectionalLight(0x00f0ff, 2.4);
+rimLight.position.set(-1.5, 1.9, -1.2);
+scene.add(rimLight);
+
+const fillLight = new THREE.DirectionalLight(0xa78bfa, 1.35);
+fillLight.position.set(1.6, 1.3, 0.4);
+scene.add(fillLight);
+
+scene.add(new THREE.AmbientLight(0xdbeafe, 0.72));
+
+const holoRingMat = new THREE.MeshBasicMaterial({
+  color: 0x00f0ff, transparent: true, opacity: 0.45, side: THREE.DoubleSide
+});
+const holoRing = new THREE.Mesh(new THREE.RingGeometry(0.24, 0.252, 64), holoRingMat);
+holoRing.position.set(0.0, 1.45, -0.22);
+scene.add(holoRing);
+
+const gltfLoader = new GLTFLoader();
+gltfLoader.register((parser) => new VRMLoaderPlugin(parser));
+
+function loadAvatar(url) {
+  loaderEl.style.display = 'flex';
+  loaderText.textContent = 'LOADING 3D AVATAR 0%';
+  gltfLoader.load(
+    url,
+    (gltf) => {
+      const vrm = gltf.userData.vrm;
+      VRMUtils.removeUnnecessaryVertices(gltf.scene);
+      VRMUtils.combineSkeletons(gltf.scene);
+      VRMUtils.rotateVRM0(vrm);
+
+      const head = vrm.humanoid ? vrm.humanoid.getNormalizedBoneNode('head') : null;
+      if (head) {
+        const wp = new THREE.Vector3();
+        head.getWorldPosition(wp);
+        camera.position.set(wp.x, wp.y + 0.01, wp.z + 0.76);
+        camera.lookAt(wp.x, wp.y - 0.02, wp.z);
+        holoRing.position.set(wp.x, wp.y, wp.z - 0.24);
+      }
+
+      if (currentVrm) scene.remove(currentVrm.scene);
+      currentVrm = vrm;
+      scene.add(vrm.scene);
+      loaderEl.style.display = 'none';
+      updateStatus();
+    },
+    (progress) => {
+      if (progress.total > 0) {
+        const pct = Math.min(100, Math.round((progress.loaded / progress.total) * 100));
+        loaderText.textContent = `LOADING 3D AVATAR ${pct}%`;
+      } else {
+        loaderText.textContent = 'LOADING 3D AVATAR...';
+      }
+    },
+    (err) => {
+      loaderText.textContent = 'LOAD FAILED — CHECK INTERNET';
+      console.error(err);
+    }
+  );
+}
+
+window.loadCustomVrm = function(url) { if (url) loadAvatar(url); };
+loadAvatar(DEFAULT_VRM_URL);
+
+const clock = new THREE.Clock();
+let blinkTimer = 2.4;
+let blinkProgress = 0.0;
+let isBlinking = false;
+let visemeTime = 0.0;
+const exprWeights = { happy: 0, sad: 0, angry: 0, relaxed: 0 };
+
+function setExpr(name, value) {
+  if (currentVrm && currentVrm.expressionManager) {
+    try { currentVrm.expressionManager.setValue(name, value); } catch (_) {}
+  }
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.elapsedTime;
+  holoRing.rotation.z = t * 0.28;
+
+  if (currentVrm) {
+    const head = currentVrm.humanoid?.getNormalizedBoneNode('head');
+    const neck = currentVrm.humanoid?.getNormalizedBoneNode('neck');
+    const spine = currentVrm.humanoid?.getNormalizedBoneNode('spine');
+
+    const speakingBoost = currentState === 'SPEAKING' ? 1.0 : 0.0;
+    const listenNod = currentState === 'LISTENING' ? Math.sin(t * 2.2) * 0.035 : 0.0;
+
+    if (head) {
+      head.rotation.y = Math.sin(t * 0.72) * (0.065 + speakingBoost * 0.05);
+      head.rotation.z = Math.sin(t * 0.54) * (0.032 + speakingBoost * 0.025);
+      head.rotation.x = Math.sin(t * 1.15) * (0.02 + speakingBoost * 0.045) + listenNod;
+    }
+    if (neck) neck.rotation.y = Math.sin(t * 0.52) * 0.03;
+    if (spine) spine.rotation.x = Math.sin(t * 1.35) * 0.015;
+
+    const targetExpr = (emoColors[currentEmotion] || emoColors.CARING).vrmExpr;
+    Object.keys(exprWeights).forEach((k) => {
+      const target = (k === targetExpr) ? (currentState === 'SPEAKING' ? 0.65 : 0.48) : 0.0;
+      exprWeights[k] += (target - exprWeights[k]) * Math.min(1, dt * 4.5);
+      setExpr(k, exprWeights[k]);
+    });
+
+    blinkTimer -= dt;
+    if (blinkTimer <= 0 && !isBlinking) {
+      isBlinking = true;
+      blinkProgress = 0.0;
+    }
+    if (isBlinking) {
+      blinkProgress += dt * 7.5;
+      if (blinkProgress >= 1.0) {
+        isBlinking = false;
+        blinkTimer = 2.6 + Math.random() * 2.4;
+        setExpr('blink', 0.0);
+      } else {
+        const b = blinkProgress < 0.45 ? (blinkProgress / 0.45) : (1.0 - (blinkProgress - 0.45) / 0.55);
+        setExpr('blink', Math.max(0, Math.min(1, b)));
+      }
+    }
+
+    if (currentState === 'SPEAKING') {
+      visemeTime += dt * 9.2;
+      const aa = Math.max(0, Math.sin(visemeTime) * 0.55 + Math.sin(visemeTime * 2.1) * 0.35);
+      const ih = Math.max(0, Math.cos(visemeTime * 1.4) * 0.45);
+      const ou = Math.max(0, Math.sin(visemeTime * 0.8 + 1.2) * 0.42);
+      const ee = Math.max(0, Math.cos(visemeTime * 1.85 + 0.5) * 0.35);
+      setExpr('aa', Math.min(0.85, aa));
+      setExpr('ih', Math.min(0.65, ih));
+      setExpr('ou', Math.min(0.55, ou));
+      setExpr('ee', Math.min(0.55, ee));
+    } else {
+      setExpr('aa', 0);
+      setExpr('ih', 0);
+      setExpr('ou', 0);
+      setExpr('ee', 0);
+    }
+
+    currentVrm.update(dt);
+  }
+
+  renderer.render(scene, camera);
+}
+
+animate();
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
