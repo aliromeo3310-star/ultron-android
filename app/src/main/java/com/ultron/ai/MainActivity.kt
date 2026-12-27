@@ -63,7 +63,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var apiKey by remember { mutableStateOf(UltronPrefs.getApiKey(this)) }
             var voiceStatusText by remember { mutableStateOf("Voice engine ready") }
             var isListening by remember { mutableStateOf(false) }
-
+            var voiceLang by remember { mutableStateOf(UltronPrefs.getLanguageTag(this)) }
+            var voiceLockEnabled by remember { mutableStateOf(UltronVoiceLock.isEnabled(this)) }
+            var hasVoiceprint by remember { mutableStateOf(UltronVoiceLock.hasVoiceprint(this)) }
+            var voiceLockStatus by remember {
+                mutableStateOf(if (UltronVoiceLock.hasVoiceprint(this)) "Voiceprint enrolled" else "Not enrolled yet")
+            }
             val permissionLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestMultiplePermissions()
             ) { result ->
@@ -207,7 +212,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         SettingsScreen(
                             wakeEnabled = wakeEnabled,
                             offlineOnly = offlineOnly,
-                            apiKey = apiKey,
+                            apiKey = apiKey, 
+                           voiceLang = voiceLang,
+                           voiceLockEnabled = voiceLockEnabled,
+                           hasVoiceprint = hasVoiceprint,
+                           voiceLockStatus = voiceLockStatus,
+                           onSelectLang = { tag -> UltronPrefs.setLanguageTag(this@MainActivity, tag); voiceLang = tag; tts?.setLanguage(UltronPrefs.getLocale(this@MainActivity)) },
+                            onEnrollVoice = { if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { requestNeededPermissions() } else { scope.launch { val (_, msg) = UltronVoiceLock.enroll(this@MainActivity); hasVoiceprint = UltronVoiceLock.hasVoiceprint(this@MainActivity); voiceLockStatus = msg; voiceStatusText = msg } } },
+                            onToggleVoiceLock = { enabled -> if (hasVoiceprint) { UltronVoiceLock.setEnabled(this@MainActivity, enabled); voiceLockEnabled = enabled } },
+                            onClearVoiceprint = { UltronVoiceLock.clearVoiceprint(this@MainActivity); hasVoiceprint = false; voiceLockEnabled = false; voiceLockStatus = "Voiceprint cleared" },
                             onToggleWake = { toggleWakeService(it) },
                             onToggleOffline = {
                                 offlineOnly = it
@@ -244,7 +257,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            tts?.language = Locale.US
+            val res = tts?.setLanguage(UltronPrefs.getLocale(this))
+            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                tts?.language = Locale.US
+            }
         }
     }
 
@@ -714,6 +730,7 @@ private fun SettingsScreen(
     onOpenOverlayPermission: () -> Unit,
     onTestVoice: () -> Unit,
     onLaunchHud: () -> Unit,
+        voiceLang: String, onSelectLang: (String) -> Unit, voiceLockEnabled: Boolean, hasVoiceprint: Boolean, voiceLockStatus: String, onEnrollVoice: () -> Unit, onToggleVoiceLock: (Boolean) -> Unit, onClearVoiceprint: () -> Unit,
     onBack: () -> Unit
 ) {
     var keyDraft by remember(apiKey) { mutableStateOf(apiKey) }
@@ -751,7 +768,9 @@ private fun SettingsScreen(
                 }
                 Switch(checked = offlineOnly, onCheckedChange = onToggleOffline)
             }
-        }
+        } 
+        item { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Text("Voice Language", color = Color.White, fontWeight = FontWeight.Bold); Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) { if (voiceLang == "ur-PK") Button(onClick = { onSelectLang("ur-PK") }, modifier = Modifier.weight(1f)) { Text("اردو") } else OutlinedButton(onClick = { onSelectLang("ur-PK") }, modifier = Modifier.weight(1f)) { Text("اردو") }; if (voiceLang == "en-US") Button(onClick = { onSelectLang("en-US") }, modifier = Modifier.weight(1f)) { Text("English") } else OutlinedButton(onClick = { onSelectLang("en-US") }, modifier = Modifier.weight(1f)) { Text("English") }; if (voiceLang == "auto") Button(onClick = { onSelectLang("auto") }, modifier = Modifier.weight(1f)) { Text("Auto") } else OutlinedButton(onClick = { onSelectLang("auto") }, modifier = Modifier.weight(1f)) { Text("Auto") } } } }
+        item { Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) { Text("Voice Lock (Personal Voiceprint)", color = Color.White, fontWeight = FontWeight.Bold); Text(voiceLockStatus, color = Color(0xFF8FA9B8), fontSize = 12.sp); Button(onClick = onEnrollVoice, modifier = Modifier.fillMaxWidth()) { Text("Enroll My Voice (2s)") }; Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Text("Enable Voice Lock", color = Color.White); Switch(checked = voiceLockEnabled && hasVoiceprint, onCheckedChange = onToggleVoiceLock, enabled = hasVoiceprint) }; OutlinedButton(onClick = onClearVoiceprint, modifier = Modifier.fillMaxWidth(), enabled = hasVoiceprint) { Text("Clear Voiceprint") } } }
         item {
             OutlinedTextField(
                 value = keyDraft,
