@@ -3,7 +3,10 @@ package com.ultron.ai
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
 import android.view.View
+import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -13,24 +16,26 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -41,14 +46,17 @@ fun UltronAvatarView(
     state: UltronOrbView.State,
     emotion: SoulEmotion,
     micLevel: Float = 0.2f,
-    modifier: Modifier = Modifier.size(210.dp)
+    modifier: Modifier = Modifier.size(220.dp)
 ) {
     val context = LocalContext.current
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
+    var webStatus by remember { mutableStateOf("INITIALIZING 3D...") }
+
     val htmlAsset = remember {
         try {
             context.assets.open("vrm_avatar.html").bufferedReader().use { it.readText() }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            webStatus = "ASSET ERR: ${e.message ?: "missing"}"
             "<html><body style='color:#00f0ff;font-family:monospace;text-align:center;'>Avatar asset missing</body></html>"
         }
     }
@@ -86,17 +94,15 @@ fun UltronAvatarView(
     ) {
         Box(
             modifier = modifier
-                .clip(CircleShape)
-                .border(1.5.dp, accentColor.copy(alpha = 0.65f), CircleShape)
-                .background(Color(0xFF020B0E)),
+                .background(Color(0xFF020B0E), RoundedCornerShape(18.dp))
+                .border(1.5.dp, accentColor.copy(alpha = 0.7f), RoundedCornerShape(18.dp)),
             contentAlignment = Alignment.Center
         ) {
             AndroidView(
-                modifier = Modifier.matchParentSize(),
+                modifier = Modifier.fillMaxSize().padding(2.dp),
                 factory = { ctx ->
                     WebView(ctx).apply {
-                        setBackgroundColor(AndroidColor.TRANSPARENT)
-                        setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                        setBackgroundColor(AndroidColor.rgb(2, 11, 14))
                         overScrollMode = View.OVER_SCROLL_NEVER
                         isVerticalScrollBarEnabled = false
                         isHorizontalScrollBarEnabled = false
@@ -115,12 +121,31 @@ fun UltronAvatarView(
                             cacheMode = WebSettings.LOAD_DEFAULT
                         }
 
-                        webChromeClient = WebChromeClient()
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                                if (consoleMessage != null && consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                                    webStatus = "JS: ${consoleMessage.message().take(34)}"
+                                }
+                                return super.onConsoleMessage(consoleMessage)
+                            }
+                        }
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
+                                webStatus = "3D ENGINE OK"
                                 view?.evaluateJavascript("if (window.setUltronState) window.setUltronState('$stateStr');", null)
                                 view?.evaluateJavascript("if (window.setUltronEmotion) window.setUltronEmotion('$emotionStr');", null)
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?
+                            ) {
+                                super.onReceivedError(view, request, error)
+                                if (request?.isForMainFrame == true) {
+                                    webStatus = "NET ERR: ${error?.description?.toString()?.take(26) ?: "failed"}"
+                                }
                             }
                         }
 
@@ -138,15 +163,17 @@ fun UltronAvatarView(
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "$stateStr // $emotionStr",
+            text = "$stateStr // $emotionStr • $webStatus",
             color = accentColor,
-            fontSize = 10.sp,
+            fontSize = 9.5.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .background(Color(0xCC020E12), RoundedCornerShape(999.dp))
                 .border(1.dp, accentColor.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
-                .padding(horizontal = 12.dp, vertical = 3.dp)
+                .padding(horizontal = 10.dp, vertical = 3.dp)
         )
     }
 }
