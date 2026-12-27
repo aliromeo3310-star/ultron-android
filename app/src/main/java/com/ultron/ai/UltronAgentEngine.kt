@@ -50,8 +50,8 @@ object UltronPrefs {
     fun getApiKey(ctx: Context): String = prefs(ctx).getString(KEY_API, "") ?: ""
     fun setApiKey(ctx: Context, key: String) = prefs(ctx).edit().putString(KEY_API, key.trim()).apply()
 
-    fun isOfflineOnly(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_OFFLINE_ONLY, false)
-    fun setOfflineOnly(ctx: Context, value: Boolean) = prefs(ctx).edit().putBoolean(KEY_OFFLINE_ONLY, value).apply()
+    fun isOfflineOnly(ctx: Context): Boolean = false
+    fun setOfflineOnly(ctx: Context, value: Boolean) {}
 
     fun isWakeEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_WAKE_ENABLED, false)
     fun setWakeEnabled(ctx: Context, value: Boolean) = prefs(ctx).edit().putBoolean(KEY_WAKE_ENABLED, value).apply()
@@ -324,7 +324,7 @@ class UltronAgentEngine(private val context: Context) {
         
         // 13. Offline smart fallback
         val modeNote = when {
-            offlineOnly -> "Offline mode is active."
+
             !isOnline() -> "You are currently offline."
             apiKey.isEmpty() -> "Add a Gemini API key in Settings for full online AI answers."
             else -> "Online AI could not be reached, using offline mode."
