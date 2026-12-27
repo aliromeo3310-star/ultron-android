@@ -369,14 +369,14 @@ class UltronAgentEngine(private val context: Context) {
         soulMode: SoulMode,
         memories: List<MemoryItem>
         ): Pair<String?, String> = withContext(Dispatchers.IO) {
-        val models = listOf("gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+        val models = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash")
         var lastError = "No response"
         for (model in models) {
         try {
             val memContext = if (memories.isEmpty()) "" else
                 "\nUser memories:\n" + memories.takeLast(5).joinToString("\n") { "- ${it.content}" }
             val systemText =
-                "You are ULTRON, a friendly, concise personal voice assistant in ${soulMode.label} mode. Reply briefly in 1-3 short natural sentences suitable for speaking aloud. Always reply in natural Roman Urdu (Urdu written in English letters, e.g. 'Ji, main aapki madad karta hoon') unless the user clearly speaks pure English.$memContext"
+                "You are ULTRON, a friendly personal voice assistant in ${soulMode.label} mode. Always reply in 1-2 short natural sentences in pure Roman Urdu (Urdu written in English letters, no Urdu script, no markdown, no bullets). Example: 'Ji bilkul, main theek hoon! Bataein aaj kya kaam karna hai?' Only use English if the user asks strictly in English.$memContext"
 
             val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
             val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -395,7 +395,7 @@ class UltronAgentEngine(private val context: Context) {
             }
             OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
      val code = conn.responseCode
-            if (code !in 200..299) { val err = try { conn.errorStream?.let { BufferedReader(InputStreamReader(it)).use { r -> r.readText() } } ?: "" } catch (_: Exception) { "" }; val shortErr = err.replace(Regex("\\s+"), " ").trim().take(120); lastError = "$model HTTP $code $shortErr".trim(); if (code == 404 || code == 429) continue; return@withContext null to lastError }
+            if (code !in 200..299) { val err = try { conn.errorStream?.let { BufferedReader(InputStreamReader(it)).use { r -> r.readText() } } ?: "" } catch (_: Exception) { "" }; val shortErr = err.replace(Regex("\\s+"), " ").trim().take(120); lastError = "$model HTTP $code $shortErr".trim(); if (code == 404 || code == 429 || code in 500..504) continue else return@withContext (null to lastError) }
             val responseText = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
             val json = JSONObject(responseText); val text = json.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)?.optString("text")?.trim()?.takeIf { it.isNotEmpty() }; if (text != null) return@withContext text to "[ONLINE] $model OK" else lastError = "$model empty response"
             } catch (e: Exception) { lastError = "$model error: ${e.message ?: e.javaClass.simpleName}" } }; null to lastError
