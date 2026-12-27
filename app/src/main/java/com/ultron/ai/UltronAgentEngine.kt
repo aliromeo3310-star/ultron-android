@@ -313,6 +313,14 @@ class UltronAgentEngine(private val context: Context) {
             }
         }
 
+        // 12b. Automatic Online Web Knowledge Engine (no API key needed!)
+        if (!offlineOnly && isOnline()) {
+            val webReply = askWebInstantAnswer(input)
+            if (webReply != null) {
+                return AgentReply(webReply, "[ONLINE-WEB] Live answer fetched")
+            }
+        }
+        
         // 13. Offline smart fallback
         val modeNote = when {
             offlineOnly -> "Offline mode is active."
@@ -396,5 +404,53 @@ class UltronAgentEngine(private val context: Context) {
         } catch (_: Exception) {
             null
         }
+    }
+
+    private suspend fun askWebInstantAnswer(query: String): String? = withContext(Dispatchers.IO) {
+        // 1) Try Wikipedia summary API (works cleanly with zero API key)
+        try {
+            val cleaned = query
+                .replace(Regex("(?i)^(what is|who is|tell me about|define|explain)\\s+"), "")
+                .trim()
+                .ifEmpty { query.trim() }
+            val wikiUrl = URL("https://en.wikipedia.org/api/rest_v1/page/summary/${Uri.encode(cleaned.replace(" ", "_"))}")
+            val conn = (wikiUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", "UltronAndroid/1.0")
+                connectTimeout = 7000
+                readTimeout = 7000
+            }
+            if (conn.responseCode in 200..299) {
+                val raw = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                val extract = JSONObject(raw).optString("extract").trim()
+                if (extract.isNotEmpty()) {
+                    return@withContext extract.split(Regex("(?<=[.!?])\\s+")).take(2).joinToString(" ")
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        // 2) Try DuckDuckGo Instant Answer API
+        try {
+            val ddgUrl = URL("https://api.duckduckgo.com/?q=${Uri.encode(query)}&format=json&no_html=1&skip_disambig=1")
+            val conn = (ddgUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", "UltronAndroid/1.0")
+                connectTimeout = 7000
+                readTimeout = 7000
+            }
+            if (conn.responseCode in 200..299) {
+                val raw = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                val json = JSONObject(raw)
+                val abs = json.optString("AbstractText").trim()
+                if (abs.isNotEmpty()) {
+                    return@withContext abs.split(Regex("(?<=[.!?])\\s+")).take(2).joinToString(" ")
+                }
+                val answer = json.optString("Answer").trim()
+                if (answer.isNotEmpty()) return@withContext answer
+            }
+        } catch (_: Exception) {
+        }
+        null
     }
 }
