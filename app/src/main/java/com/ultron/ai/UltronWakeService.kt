@@ -238,6 +238,22 @@ class UltronWakeService : Service() {
             )
         }
     }
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (UltronPrefs.isWakeEnabled(this)) {
+            val restartIntent = Intent(this, UltronWakeService::class.java).apply {
+                action = ACTION_START
+            }
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(restartIntent)
+                } else {
+                    startService(restartIntent)
+                }
+            } catch (_: Exception) {
+            }
+        }
+        super.onTaskRemoved(rootIntent)
+    }
 
     override fun onDestroy() {
         isRunning = false
