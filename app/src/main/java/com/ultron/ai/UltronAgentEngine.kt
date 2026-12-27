@@ -307,10 +307,11 @@ class UltronAgentEngine(private val context: Context) {
         val offlineOnly = UltronPrefs.isOfflineOnly(context)
         val apiKey = UltronPrefs.getApiKey(context)
         if (!offlineOnly && apiKey.isNotEmpty() && isOnline()) {
-            val onlineReply = askGeminiOnline(apiKey, input, soulMode, memories)
-            if (onlineReply != null) {
-                return AgentReply(onlineReply, "[ONLINE] Gemini response OK")
-            }
+                  val (onlineReply, statusInfo) = askGeminiOnline(apiKey, input, soulMode, memories)
+                  if (onlineReply != null) { return AgentReply(onlineReply, statusInfo) }
+                  val webReply = askWebInstantAnswer(input)
+                  if (webReply != null) { return AgentReply(webReply, "[ONLINE-WEB] Live answer fetched") }
+                  return AgentReply("Online AI error: $statusInfo", "[GEMINI-ERR] $statusInfo")
         }
 
         // 12b. Automatic Online Web Knowledge Engine (no API key needed!)
@@ -367,14 +368,17 @@ class UltronAgentEngine(private val context: Context) {
         prompt: String,
         soulMode: SoulMode,
         memories: List<MemoryItem>
-    ): String? = withContext(Dispatchers.IO) {
+        ): Pair<String?, String> = withContext(Dispatchers.IO) {
+        val models = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")
+        var lastError = "No response"
+        for (model in models) {
         try {
             val memContext = if (memories.isEmpty()) "" else
                 "\nUser memories:\n" + memories.takeLast(5).joinToString("\n") { "- ${it.content}" }
             val systemText =
                 "You are ULTRON, a concise personal voice assistant in ${soulMode.label} mode. Reply briefly in 1-3 natural sentences suitable for speaking aloud. Match the user's language (English, Urdu, or Roman Urdu).$memContext"
 
-            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=$apiKey")
+            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json")
@@ -390,20 +394,11 @@ class UltronAgentEngine(private val context: Context) {
                 ))
             }
             OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
-            if (conn.responseCode !in 200..299) return@withContext null
+     val code = conn.responseCode
+            if (code !in 200..299) { val err = try { conn.errorStream?.let { BufferedReader(InputStreamReader(it)).use { r -> r.readText() } } ?: "" } catch (_: Exception) { "" }; val shortErr = err.replace(Regex("\\s+"), " ").trim().take(120); lastError = "$model HTTP $code $shortErr".trim(); if (code == 404 || code == 429) continue; return@withContext null to lastError }
             val responseText = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
-            val json = JSONObject(responseText)
-            json.optJSONArray("candidates")
-                ?.optJSONObject(0)
-                ?.optJSONObject("content")
-                ?.optJSONArray("parts")
-                ?.optJSONObject(0)
-                ?.optString("text")
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-        } catch (_: Exception) {
-            null
-        }
+            val json = JSONObject(responseText); val text = json.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)?.optString("text")?.trim()?.takeIf { it.isNotEmpty() }; if (text != null) return@withContext text to "[ONLINE] $model OK" else lastError = "$model empty response"
+            } catch (e: Exception) { lastError = "$model error: ${e.message ?: e.javaClass.simpleName}" } }; null to lastError
     }
 
     private suspend fun askWebInstantAnswer(query: String): String? = withContext(Dispatchers.IO) {
