@@ -64,6 +64,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var voiceStatusText by remember { mutableStateOf("Voice engine ready") }
             var isListening by remember { mutableStateOf(false) }
             var voiceLang by remember { mutableStateOf(UltronPrefs.getLanguageTag(this)) }
+            var selectedVoiceId by remember { mutableStateOf(UltronVoiceHelper.getSelectedVoiceId(this)) }
+            var availableVoices by remember { mutableStateOf(UltronVoiceHelper.listUrduVoices(tts)) }
             var voiceLockEnabled by remember { mutableStateOf(UltronVoiceLock.isEnabled(this)) }
             var hasVoiceprint by remember { mutableStateOf(UltronVoiceLock.hasVoiceprint(this)) }
             var voiceLockStatus by remember {
@@ -242,6 +244,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             },
                             onTestVoice = {
                                 tts?.speak("Ultron AI online and ready for your command.", TextToSpeech.QUEUE_FLUSH, null, "ultron_test")
+                            },
+                            selectedVoiceId = selectedVoiceId,
+                            availableVoices = availableVoices,
+                            onSelectVoice = { option ->
+                                UltronVoiceHelper.setSelectedVoiceId(this@MainActivity, option.id)
+                                selectedVoiceId = option.id
+                                UltronVoiceHelper.configureNaturalVoice(this@MainActivity, tts)
+                                tts?.speak("السلام علیکم! میں آپ کا الٹرون ہوں۔ بتائیں آج آپ کی کیا مدد کروں؟", TextToSpeech.QUEUE_FLUSH, null, "ultron_voice_preview")
+                            },
+                            onRefreshVoices = {
+                                availableVoices = UltronVoiceHelper.listUrduVoices(tts)
+                            },
+                            onOpenTtsSettings = {
+                                startActivity(Intent("com.android.settings.TTS_SETTINGS"))
                             },
                             onLaunchHud = { openHackerPopup() },
                             onBack = { activeScreen = "Home" }
@@ -726,6 +742,11 @@ private fun SettingsScreen(
     onRequestPermissions: () -> Unit,
     onOpenOverlayPermission: () -> Unit,
     onTestVoice: () -> Unit,
+    selectedVoiceId: String,
+    availableVoices: List<UltronVoiceHelper.VoiceOption>,
+    onSelectVoice: (UltronVoiceHelper.VoiceOption) -> Unit,
+    onRefreshVoices: () -> Unit,
+    onOpenTtsSettings: () -> Unit,
     onLaunchHud: () -> Unit,
         voiceLang: String, onSelectLang: (String) -> Unit, voiceLockEnabled: Boolean, hasVoiceprint: Boolean, voiceLockStatus: String, onEnrollVoice: () -> Unit, onToggleVoiceLock: (Boolean) -> Unit, onClearVoiceprint: () -> Unit,
     onBack: () -> Unit
@@ -789,6 +810,41 @@ private fun SettingsScreen(
         item {
             OutlinedButton(onClick = onOpenOverlayPermission, modifier = Modifier.fillMaxWidth()) {
                 Text("Allow Display Over Other Apps (Popup)")
+            }
+        }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Text("Select Urdu Voice", color = Color.White, fontWeight = FontWeight.Bold)
+                availableVoices.forEach { option ->
+                    val isSelected = option.id == selectedVoiceId
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectVoice(option) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isSelected) Color(0xFF103040) else Color(0xFF0C1A24),
+                        border = BorderStroke(1.dp, if (isSelected) Color(0xFF28E6FF) else Color(0xFF28E6FF).copy(alpha = 0.25f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(option.label, color = if (isSelected) Color(0xFF28E6FF) else Color.White, fontSize = 13.sp)
+                            if (isSelected) {
+                                Icon(Icons.Default.Check, contentDescription = "Selected", tint = Color(0xFF28E6FF), modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = onRefreshVoices, modifier = Modifier.weight(1f)) {
+                        Text("Refresh Voices", fontSize = 12.sp)
+                    }
+                    OutlinedButton(onClick = onOpenTtsSettings, modifier = Modifier.weight(1f)) {
+                        Text("Install More Urdu Voices", fontSize = 12.sp)
+                    }
+                }
             }
         }
         item {
