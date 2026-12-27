@@ -68,6 +68,7 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 mutableStateOf(true)
             }
             var isVerifying by remember { mutableStateOf(false) }
+            var isMicActive by remember { mutableStateOf(false) }
 
             val modeLabel = remember {
                 val offlineOnly = UltronPrefs.isOfflineOnly(this@HackerPopupActivity)
@@ -151,9 +152,23 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             micLevel = 0.18f
                         }
                         override fun onError(error: Int) {
-                            orbState = UltronOrbView.State.STANDBY
                             micLevel = 0.12f
-                            logs.add(stamp("[MIC ] RETRY_SIGNAL (code=$error)"))
+                            if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                                orbState = UltronOrbView.State.STANDBY
+                                logs.add(stamp("[MIC ] Sun nahi paya — dubara bolein"))
+                                if (isPopupActive && isMicActive) {
+                                    scope.launch {
+                                        delay(800L)
+                                        if (isPopupActive && isMicActive) startListening()
+                                    }
+                                }
+                            } else {
+                                orbState = UltronOrbView.State.STANDBY
+                                if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                                    isMicActive = false
+                                }
+                                logs.add(stamp("[MIC ] RETRY_SIGNAL (code=$error)"))
+                            }
                         }
                         override fun onResults(results: Bundle?) {
                             val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
@@ -177,6 +192,23 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 }
                 speechRecognizer?.startListening(recIntent)
+            }
+
+            fun stopListeningByUser() {
+                isMicActive = false
+                speechRecognizer?.stopListening()
+                speechRecognizer?.cancel()
+                orbState = UltronOrbView.State.STANDBY
+                logs.add(stamp("[MIC ] STOPPED BY USER"))
+            }
+
+            fun toggleMic() {
+                if (isMicActive) {
+                    stopListeningByUser()
+                } else {
+                    isMicActive = true
+                    startListening()
+                }
             }
 
             fun verifyVoice() {
@@ -207,14 +239,25 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
 
             LaunchedEffect(Unit) {
-                restartListeningAction = { if (isPopupActive) startListening() }
+                restartListeningAction = { if (isPopupActive && isMicActive) startListening() }
                 if (!isUnlocked) {
                     verifyVoice()
                 } else if (initialPrompt.isNotBlank() && !initialPrompt.equals("ultron", ignoreCase = true)) {
                     runCommand(initialPrompt)
                 } else {
-                   delay(400L)
-                    startListening()
+                    val hasMicPerm = ContextCompat.checkSelfPermission(
+                        this@HackerPopupActivity,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasMicPerm) {
+                        isMicActive = true
+                        delay(400L)
+                        if (isPopupActive && isMicActive) startListening()
+                    } else {
+                        isMicActive = false
+                        replyText = "Mic permission required. Please allow Microphone permission in Settings."
+                        logs.add(stamp("[MIC ] Settings mein Mic permission allow karein"))
+                    }
                 }
             }
 
@@ -296,12 +339,12 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        if (showAvatar) { UltronAvatarView(state = orbState, emotion = currentEmotion, micLevel = micLevel, modifier = Modifier.size(185.dp).clickable { startListening() }) } else { AndroidView(
+                        if (showAvatar) { UltronAvatarView(state = orbState, emotion = currentEmotion, micLevel = micLevel, modifier = Modifier.size(185.dp).clickable { if (!isUnlocked) verifyVoice() else toggleMic() }) } else { AndroidView(
                             factory = { ctx -> UltronOrbView(ctx) },
                             update = { view -> view.state = orbState },
                             modifier = Modifier
                                 .size(148.dp)
-                                .clickable { if (!isUnlocked) verifyVoice() else startListening() }
+                                .clickable { if (!isUnlocked) verifyVoice() else toggleMic() }
                         )
                         }
                         Spacer(modifier = Modifier.height(6.dp))
@@ -363,14 +406,14 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
-                            onClick = { if (!isUnlocked) verifyVoice() else startListening() },
+                            onClick = { if (!isUnlocked) verifyVoice() else toggleMic() },
                             enabled = !isVerifying,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(4.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = matrixGreen, contentColor = Color.Black)
+                            colors = ButtonDefaults.buttonColors(containerColor = if (isMicActive) alertRed else matrixGreen, contentColor = if (isMicActive) Color.White else Color.Black)
                         ) {
                             Text(
-                                text = if (!isUnlocked) "VERIFY VOICE" else "LISTEN NOW",
+                                text = if (!isUnlocked) "VERIFY VOICE" else if (isMicActive) "MIC OFF" else "MIC ON",
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold
                             )
