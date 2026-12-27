@@ -6,7 +6,7 @@
 <title>Ultron 3D VRM Hologram</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
-  html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; font-family: monospace; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #020b0e; font-family: monospace; }
   canvas { display: block; width: 100% !important; height: 100% !important; }
   #status {
     position: fixed; left: 50%; bottom: 6px; transform: translateX(-50%);
@@ -41,7 +41,17 @@
   <div class="ring"></div>
   <div id="loaderText">LOADING 3D AVATAR 0%</div>
 </div>
-<div id="status">INIT // CARING</div><script>window.onerror = function(msg) { var l = document.getElementById('loader'); var el = document.getElementById('loaderText'); if (l) l.style.display = 'flex'; if (el) el.textContent = 'ERR: ' + msg; };</script>
+<div id="status">INIT // CARING</div>
+<script>
+function report(msg) { try { if (window.UltronBridge) window.UltronBridge.reportStatus(msg); } catch (_) {} }
+window.onerror = function(msg) {
+  var l = document.getElementById('loader');
+  var el = document.getElementById('loaderText');
+  if (l) l.style.display = 'flex';
+  if (el) el.textContent = 'ERR: ' + msg;
+  report('ERR: ' + (msg || 'load failed'));
+};
+</script>
 
 <script type="module">
 import * as THREE from 'three';
@@ -125,6 +135,7 @@ gltfLoader.register((parser) => new VRMLoaderPlugin(parser));
 function loadAvatar(url) {
   loaderEl.style.display = 'flex';
   loaderText.textContent = 'LOADING 3D AVATAR 0%';
+  report('FETCHING 3D MODEL...');
   gltfLoader.load(
     url,
     (gltf) => {
@@ -146,18 +157,21 @@ function loadAvatar(url) {
       currentVrm = vrm;
       scene.add(vrm.scene);
       loaderEl.style.display = 'none';
+      report('3D READY');
       updateStatus();
     },
     (progress) => {
       if (progress.total > 0) {
         const pct = Math.min(100, Math.round((progress.loaded / progress.total) * 100));
         loaderText.textContent = `LOADING 3D AVATAR ${pct}%`;
+        report('3D ' + pct + '%');
       } else {
         loaderText.textContent = 'LOADING 3D AVATAR...';
       }
     },
     (err) => {
       loaderText.textContent = 'LOAD FAILED — CHECK INTERNET';
+      report('ERR: ' + (err?.message || 'load failed'));
       console.error(err);
     }
   );
