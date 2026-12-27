@@ -131,11 +131,11 @@ fun UltronAvatarView(
             // Front bangs (soft layered fringe)
             val bangs = Path().apply {
                 moveTo(cx - w * 0.21f, headCy - h * 0.05f)
-                quadraticTo(cx - w * 0.18f, headCy - h * 0.28f, cx, headCy - h * 0.27f)
-                quadraticTo(cx + w * 0.18f, headCy - h * 0.28f, cx + w * 0.21f, headCy - h * 0.05f)
-                quadraticTo(cx + w * 0.12f, headCy - h * 0.15f, cx + w * 0.04f, headCy - h * 0.11f)
-                quadraticTo(cx - w * 0.02f, headCy - h * 0.18f, cx - w * 0.09f, headCy - h * 0.11f)
-                quadraticTo(cx - w * 0.15f, headCy - h * 0.15f, cx - w * 0.21f, headCy - h * 0.05f)
+                quadraticBezierTo(cx - w * 0.18f, headCy - h * 0.28f, cx, headCy - h * 0.27f)
+                quadraticBezierTo(cx + w * 0.18f, headCy - h * 0.28f, cx + w * 0.21f, headCy - h * 0.05f)
+                quadraticBezierTo(cx + w * 0.12f, headCy - h * 0.15f, cx + w * 0.04f, headCy - h * 0.11f)
+                quadraticBezierTo(cx - w * 0.02f, headCy - h * 0.18f, cx - w * 0.09f, headCy - h * 0.11f)
+                quadraticBezierTo(cx - w * 0.15f, headCy - h * 0.15f, cx - w * 0.21f, headCy - h * 0.05f)
                 close()
             }
             drawPath(bangs, color = Color(0xFF191D32))
@@ -230,11 +230,11 @@ fun UltronAvatarView(
                     when (emotion) {
                         SoulEmotion.HAPPY, SoulEmotion.CARING -> {
                             moveTo(cx - w * 0.055f, mouthCy - 2f)
-                            quadraticTo(cx, mouthCy + 14f, cx + w * 0.055f, mouthCy - 2f)
+                            quadraticBezierTo(cx, mouthCy + 14f, cx + w * 0.055f, mouthCy - 2f)
                         }
                         SoulEmotion.SAD -> {
                             moveTo(cx - w * 0.05f, mouthCy + 8f)
-                            quadraticTo(cx, mouthCy - 6f, cx + w * 0.05f, mouthCy + 8f)
+                            quadraticBezierTo(cx, mouthCy - 6f, cx + w * 0.05f, mouthCy + 8f)
                         }
                         SoulEmotion.ANGRY -> {
                             moveTo(cx - w * 0.05f, mouthCy + 3f)
@@ -242,7 +242,7 @@ fun UltronAvatarView(
                         }
                         else -> {
                             moveTo(cx - w * 0.045f, mouthCy)
-                            quadraticTo(cx, mouthCy + 8f, cx + w * 0.045f, mouthCy)
+                            quadraticBezierTo(cx, mouthCy + 8f, cx + w * 0.045f, mouthCy)
                         }
                     }
                 }
