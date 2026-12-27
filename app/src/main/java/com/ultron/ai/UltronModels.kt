@@ -1,9 +1,21 @@
 package com.ultron.ai
 
 enum class SoulMode(val label: String) {
+    CARING("Narmi / Caring"),
+    HAPPY("Happy / Khush"),
+    SAD("Sad / Udas"),
+    ANGRY("Angry / Gussa"),
     FOCUS("Focus"),
     CREATIVE("Creative"),
     BALANCE("Balance")
+}
+
+enum class SoulEmotion {
+    NEUTRAL,
+    CARING,
+    HAPPY,
+    SAD,
+    ANGRY
 }
 
 data class ChatMessage(
