@@ -132,7 +132,8 @@ class UltronAgentEngine(private val context: Context) {
         val text: String,
         val logLine: String,
         val savedMemory: MemoryItem? = null,
-        val speakText: String = text
+        val speakText: String = text,
+val emotion: SoulEmotion = SoulEmotion.CARING
     )
 
     private var torchOn = false
@@ -277,13 +278,13 @@ class UltronAgentEngine(private val context: Context) {
         }
 
         // 9. Open installed apps by name (offline)
-        if (lower.startsWith("open ") || lower.contains("chalao") || lower.contains("kholo") || lower.contains("khol do")) {
+        if (lower.startsWith("open ") || lower.endsWith(" kholo") || lower.contains("khol do") || lower.endsWith(" chalao") || lower.contains("کھولو") || lower.contains("چلاؤ") || lower.contains("اوپن")) {
             val appName = lower
-                .removePrefix("open ")
-                .replace("chalao", "").replace("khol do", "").replace("kholo", "")
+                .removePrefix("open ").removePrefix("اوپن ")
+                .replace("khol do", "").replace("kholo", "").replace("chalao", "").replace("کھولو", "").replace("چلاؤ", "").replace("اوپن", "")
                 .trim()
             if (appName.isNotEmpty() && launchAppByName(appName)) {
-                return AgentReply("Ji, $appName khol raha hoon.", "[EXEC] Launched $appName")
+                return AgentReply("Ji, $appName khol rahi hoon!", "[EXEC] Launched $appName", speakText = "جی، $appName کھول رہی ہوں!", emotion = SoulEmotion.HAPPY)
             }
         }
 
@@ -310,10 +311,10 @@ class UltronAgentEngine(private val context: Context) {
         if (!offlineOnly && apiKey.isNotEmpty() && isOnline()) {
                   val (onlineReply, statusInfo) = askGeminiOnline(apiKey, input, soulMode, memories)
                   if (onlineReply != null) { 
-                    val parts = onlineReply.split("|||")
-                    val displayText = parts.getOrNull(0)?.trim().orEmpty().ifEmpty { onlineReply }
+                    val parsedEmotion = when { onlineReply.contains("[HAPPY]") -> SoulEmotion.HAPPY; onlineReply.contains("[SAD]") -> SoulEmotion.SAD; onlineReply.contains("[ANGRY]") -> SoulEmotion.ANGRY; onlineReply.contains("[CARING]") -> SoulEmotion.CARING; else -> SoulEmotion.CARING }; val cleanReply = onlineReply.replace("[HAPPY]", "").replace("[SAD]", "").replace("[ANGRY]", "").replace("[CARING]", "").trim(); val parts = cleanReply.split("|||")
+                    val displayText = parts.getOrNull(0)?.trim().orEmpty().ifEmpty { cleanReply }
                     val spokenText = parts.getOrNull(1)?.trim().orEmpty().ifEmpty { displayText }
-                    return AgentReply(displayText, statusInfo, speakText = spokenText)
+                    return AgentReply(displayText, statusInfo, speakText = spokenText, emotion = parsedEmotion)
                  }
                   val webReply = askWebInstantAnswer(input)
                   if (webReply != null) { return AgentReply(webReply, "[ONLINE-WEB] Live answer fetched") }
@@ -355,9 +356,9 @@ class UltronAgentEngine(private val context: Context) {
             addCategory(Intent.CATEGORY_LAUNCHER)
         }
         val apps = pm.queryIntentActivities(mainIntent, 0)
-        val match = apps.firstOrNull { info ->
+        val aliasMap = mapOf("یوٹیوب" to "youtube", "واٹس ایپ" to "whatsapp", "کروم" to "chrome", "کیمرہ" to "camera", "کیمرا" to "camera", "سیٹنگز" to "settings", "سیٹنگ" to "settings", "گیلری" to "gallery", "کیلکولیٹر" to "calculator", "فیس بک" to "facebook", "انسٹاگرام" to "instagram", "ٹک ٹاک" to "tiktok", "ٹیلی گرام" to "telegram", "میپس" to "maps", "پلے سٹور" to "play store", "کلاک" to "clock", "فون" to "phone", "میسج" to "messages", "جی میل" to "gmail"); val resolved = aliasMap.entries.firstOrNull { target.contains(it.key) }?.value ?: target; val match = apps.firstOrNull { info ->
             val label = info.loadLabel(pm).toString().lowercase(Locale.getDefault())
-            label == target || label.contains(target) || info.activityInfo.packageName.lowercase(Locale.getDefault()).contains(target)
+            val pkg = info.activityInfo.packageName.lowercase(Locale.getDefault()); label == resolved || label.contains(resolved) || pkg.contains(resolved)
         }
         return if (match != null) {
             val launch = pm.getLaunchIntentForPackage(match.activityInfo.packageName)
@@ -382,7 +383,7 @@ class UltronAgentEngine(private val context: Context) {
             val memContext = if (memories.isEmpty()) "" else
                 "\nUser memories:\n" + memories.takeLast(5).joinToString("\n") { "- ${it.content}" }
             val systemText =
-                "You are ULTRON, a friendly personal voice assistant in ${soulMode.label} mode. Reply briefly in 1-2 short natural sentences. Format STRICTLY as: ROMAN_URDU ||| URDU_SCRIPT — put pure Roman Urdu before '|||' and the exact same reply in natural Urdu script after '|||' so TTS pronounces it naturally. No markdown, no bullets. Example: Ji boliye, main hazir hoon! ||| جی بولیے، میں حاضر ہوں! $memContext"
+                "You are ULTRON, a warm, caring, soft-spoken female personal AI assistant. Current mood/soul: ${soulMode.label}. Express gentle human-like feelings (warmth, care, happiness, sadness, or mild anger when appropriate). Reply briefly in 1-2 natural sentences. Start with ONE mood tag like [CARING], [HAPPY], [SAD], or [ANGRY], then strictly format as: ROMAN_URDU ||| URDU_SCRIPT. Example: [HAPPY] Ji bilkul, main bohat khush hoon! Bataein kya madad karoon? ||| جی بالکل، میں بہت خوش ہوں! بتائیں کیا مدد کروں؟ $memContext"
 
             val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
             val conn = (url.openConnection() as HttpURLConnection).apply {
