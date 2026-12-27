@@ -156,14 +156,14 @@ class UltronAgentEngine(private val context: Context) {
         val lower = input.lowercase(Locale.getDefault())
 
         // 1. Memory save command (works offline)
-        if (lower.startsWith("یاد رکھو ") || lower.startsWith("remember ") || lower.startsWith("yaad rakho ") || lower.startsWith("save memory ")) {
+        if (lower.startsWith("yaad rakho ") || lower.startsWith("save karo ") || lower.startsWith("remember ") || lower.startsWith("یاد رکھو ")) {
             val content = input
                 .removePrefix("remember ")
                 .removePrefix("Remember ")
                 .removePrefix("yaad rakho ")
                 .removePrefix("Yaad rakho ")
-                .removePrefix("save memory ")
-                .removePrefix("Save memory ")
+                .removePrefix("save karo ")
+                .removePrefix("save karo ")
             .removePrefix("یاد رکھو ")
                 .trim()
             if (content.isNotEmpty()) {
@@ -173,18 +173,18 @@ class UltronAgentEngine(private val context: Context) {
                     content = content,
                     savedAt = System.currentTimeMillis()
                 )
-                return AgentReply("Got it. I saved that to your memory: $content", "[MEM] Stored offline", item)
+                return AgentReply("Ji, yaad rakh liya: $content", "[MEM] Stored offline", item)
             }
         }
 
         // 2. Time & Date (offline)
         if (lower.contains("وقت") || lower.contains("time") || lower.contains("waqt") || lower.contains("baj")) {
             val timeStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
-            return AgentReply("The current time is $timeStr.", "[OFFLINE] Clock readout")
+            return AgentReply("Abhi $timeStr baj rahe hain.", "[OFFLINE] Clock readout")
         }
-        if (lower.contains("تاریخ") || lower.contains("date") || lower.contains("tarikh") || lower.contains("today")) {
+        if (lower.contains("date") || lower.contains("tarikh") || (lower.contains("aaj") && lower.contains("din")) || lower.contains("تاریخ")) {
             val dateStr = SimpleDateFormat("EEEE, dd MMMM yyyy", Locale.getDefault()).format(Date())
-            return AgentReply("Today is $dateStr.", "[OFFLINE] Calendar readout")
+            return AgentReply("Aaj $dateStr hai.", "[OFFLINE] Calendar readout")
         }
 
         // 3. Battery (offline)
@@ -194,15 +194,15 @@ class UltronAgentEngine(private val context: Context) {
             val scale = bm?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
             val pct = if (level >= 0 && scale > 0) (level * 100) / scale else -1
             return AgentReply(
-                if (pct >= 0) "Battery level is $pct percent." else "I could not read battery level.",
+                if (pct >= 0) "Battery is waqt $pct percent hai." else "I could not read battery level.",
                 "[SYS] Battery status queried"
             )
         }
 
         // 4. Flashlight / Torch (offline)
-        if (lower.contains("ٹارچ") || lower.contains("لائٹ") || lower.contains("flashlight") || lower.contains("torch") || lower.contains("light")) {
-            val turnOff = lower.contains("off") || lower.contains("band") || lower.contains("بند")
-            val turnOn = lower.contains("on") || lower.contains("jalao") || lower.contains("kholo") || lower.contains("آن") || lower.contains("جلاؤ")
+        if (lower.contains("flashlight") || lower.contains("torch") || lower.contains("light") || lower.contains("roshni") || lower.contains("ٹارچ") || lower.contains("لائٹ")) {
+            val turnOff = lower.contains("off") || lower.contains("band") || lower.contains("bujhao") || lower.contains("بند")
+            val turnOn = lower.contains("on") || lower.contains("jalao") || lower.contains("kholo") || lower.contains("chala") || lower.contains("آن") || lower.contains("جلاؤ")
             if (turnOn || turnOff) {
                 return try {
                     val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
@@ -211,7 +211,7 @@ class UltronAgentEngine(private val context: Context) {
                         torchOn = turnOn
                         cm.setTorchMode(camId, torchOn)
                         AgentReply(
-                            if (torchOn) "Flashlight turned on." else "Flashlight turned off.",
+                            if (torchOn) "Flashlight on kar di hai." else "Flashlight band kar di hai.",
                             "[HW] Torch=${if (torchOn) "ON" else "OFF"}"
                         )
                     } else {
@@ -224,20 +224,20 @@ class UltronAgentEngine(private val context: Context) {
         }
 
         // 5. Volume controls (offline)
-        if (lower.contains("volume")) {
+        if (lower.contains("volume") || lower.contains("awaz")) {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             return when {
-                lower.contains("up") || lower.contains("badhao") -> {
+                lower.contains("up") || lower.contains("badhao") || lower.contains("zyada") || lower.contains("tez") -> {
                     am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
-                    AgentReply("Volume increased.", "[SYS] Volume +")
+                    AgentReply("Awaz badha di hai.", "[SYS] Volume +")
                 }
-                lower.contains("down") || lower.contains("kam") -> {
+                lower.contains("down") || lower.contains("kam") || lower.contains("ahista") -> {
                     am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
-                    AgentReply("Volume decreased.", "[SYS] Volume -")
+                    AgentReply("Awaz kam kar di hai.", "[SYS] Volume -")
                 }
-                lower.contains("mute") || lower.contains("silent") -> {
+                lower.contains("mute") || lower.contains("silent") || lower.contains("band") -> {
                     am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI)
-                    AgentReply("Media volume muted.", "[SYS] Volume MUTE")
+                    AgentReply("Awaz mute kar di hai.", "[SYS] Volume MUTE")
                 }
                 else -> AgentReply("Say volume up, volume down, or mute volume.", "[SYS] Volume hint")
             }
@@ -258,7 +258,7 @@ class UltronAgentEngine(private val context: Context) {
         }
 
         // 7. Call / Dialer (offline)
-        if (lower.startsWith("call ") || lower.startsWith("dial ")) {
+        if (lower.startsWith("call ") || lower.startsWith("dial ") || lower.contains("phone mila")) {
             val digits = input.replace(Regex("[^0-9+]"), "")
             val intent = if (digits.isNotEmpty()) {
                 Intent(Intent.ACTION_DIAL, Uri.parse("tel:$digits"))
@@ -266,41 +266,41 @@ class UltronAgentEngine(private val context: Context) {
                 Intent(Intent.ACTION_DIAL)
             }
             openIntent(intent)
-            return AgentReply("Opening the phone dialer.", "[INTENT] DIAL $digits")
+            return AgentReply("Dialer khol raha hoon.", "[INTENT] DIAL $digits")
         }
 
         // 8. Alarm (offline)
         if (lower.contains("alarm")) {
             openIntent(Intent(AlarmClock.ACTION_SHOW_ALARMS))
-            return AgentReply("Opening alarms.", "[INTENT] SHOW_ALARMS")
+            return AgentReply("Alarms khol raha hoon.", "[INTENT] SHOW_ALARMS")
         }
 
         // 9. Open installed apps by name (offline)
-        if (lower.startsWith("open ") || lower.endsWith(" kholo")) {
+        if (lower.startsWith("open ") || lower.contains("chalao") || lower.contains("kholo") || lower.contains("khol do")) {
             val appName = lower
                 .removePrefix("open ")
-                .removeSuffix(" kholo")
+                .replace("chalao", "").replace("khol do", "").replace("kholo", "")
                 .trim()
             if (appName.isNotEmpty() && launchAppByName(appName)) {
-                return AgentReply("Opening $appName.", "[EXEC] Launched $appName")
+                return AgentReply("Ji, $appName khol raha hoon.", "[EXEC] Launched $appName")
             }
         }
 
         // 10. Recall memories (offline)
-        if (lower.contains("memory") || lower.contains("what do you remember") || lower.contains("yaad hai")) {
+        if (lower.contains("yaad hai") || lower.contains("meri memory") || lower.contains("what do you remember")) {
             if (memories.isEmpty()) {
-                return AgentReply("Your memory vault is empty. Say remember followed by a note.", "[MEM] 0 items")
+                return AgentReply("Abhi memory khali hai. Yaad rakho keh kar kuch save karein.", "[MEM] 0 items")
             }
             val summary = memories.takeLast(3).joinToString(". ") { it.content }
-            return AgentReply("Here is what I remember: $summary", "[MEM] Recalled ${memories.size} items")
+            return AgentReply("Mujhe ye yaad hai: $summary", "[MEM] Recalled ${memories.size} items")
         }
 
         // 11. Search web if online
-        if (lower.startsWith("search ") || lower.startsWith("google ")) {
+        if (lower.startsWith("search ") || lower.startsWith("google ") || lower.startsWith("dhoondo ")) {
             val query = input.substringAfter(" ").trim()
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=${Uri.encode(query)}"))
             openIntent(intent)
-            return AgentReply("Searching Google for $query.", "[WEB] Search opened")
+            return AgentReply("Google par $query search kar raha hoon.", "[WEB] Search opened")
         }
 
         // 12. Online AI via Gemini REST API (when enabled + key saved + internet available)
@@ -376,7 +376,7 @@ class UltronAgentEngine(private val context: Context) {
             val memContext = if (memories.isEmpty()) "" else
                 "\nUser memories:\n" + memories.takeLast(5).joinToString("\n") { "- ${it.content}" }
             val systemText =
-                "You are ULTRON, a concise personal voice assistant in ${soulMode.label} mode. Reply briefly in 1-3 natural sentences suitable for speaking aloud. Match the user's language (English, Urdu, or Roman Urdu).$memContext"
+                "You are ULTRON, a friendly, concise personal voice assistant in ${soulMode.label} mode. Reply briefly in 1-3 short natural sentences suitable for speaking aloud. Always reply in natural Roman Urdu (Urdu written in English letters, e.g. 'Ji, main aapki madad karta hoon') unless the user clearly speaks pure English.$memContext"
 
             val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
             val conn = (url.openConnection() as HttpURLConnection).apply {
