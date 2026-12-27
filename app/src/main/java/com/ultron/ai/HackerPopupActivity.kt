@@ -212,6 +212,7 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 } else if (initialPrompt.isNotBlank() && !initialPrompt.equals("ultron", ignoreCase = true)) {
                     runCommand(initialPrompt)
                 } else {
+                   delay(400L)
                     startListening()
                 }
             }
@@ -247,7 +248,7 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(14.dp)
+                        .statusBarsPadding().navigationBarsPadding().padding(14.dp)
                         .border(1.5.dp, matrixGreen.copy(alpha = 0.85f), RoundedCornerShape(8.dp))
                         .background(Color(0xB8020A04), RoundedCornerShape(8.dp))
                         .padding(12.dp),
