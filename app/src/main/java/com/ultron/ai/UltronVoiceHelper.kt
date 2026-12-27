@@ -71,8 +71,8 @@ object UltronVoiceHelper {
                 val chosen = voices.firstOrNull { it.name == selectedId }
                 if (chosen != null) {
                     tts.voice = chosen
-                    tts.setSpeechRate(0.95f)
-                    tts.setPitch(0.96f)
+                    tts.setSpeechRate(0.92f)
+                    tts.setPitch(1.12f)
                     return
                 }
             }
@@ -97,10 +97,26 @@ object UltronVoiceHelper {
             }
             val best: Voice? = matching.maxByOrNull { v ->
                 var score = v.quality
+                val name = v.name
                 if (v.isNetworkConnectionRequired) score += 200
-                if (v.name.contains("network", ignoreCase = true)) score += 150
-                if (v.name.contains("neural", ignoreCase = true) || v.name.contains("wavenet", ignoreCase = true)) score += 250
+                if (name.contains("network", ignoreCase = true)) score += 150
+                if (name.contains("neural", ignoreCase = true) || name.contains("wavenet", ignoreCase = true)) score += 250
                 if (v.locale.country.equals(activeLocale.country, ignoreCase = true)) score += 50
+                if (
+                    name.contains("female", ignoreCase = true) ||
+                    name.contains("woman", ignoreCase = true) ||
+                    name.contains("cfn", ignoreCase = true) ||
+                    name.contains("urf", ignoreCase = true) ||
+                    name.contains("sfg", ignoreCase = true) ||
+                    name.contains("-f-", ignoreCase = true)
+                ) {
+                    score += 180
+                } else if (
+                    name.contains("male", ignoreCase = true) ||
+                    name.contains("urm", ignoreCase = true)
+                ) {
+                    score -= 80
+                }
                 score
             }
             if (best != null) {
@@ -109,7 +125,7 @@ object UltronVoiceHelper {
         } catch (_: Exception) {
         }
 
-        tts.setSpeechRate(0.95f)
-        tts.setPitch(0.96f)
+        tts.setSpeechRate(0.92f)
+        tts.setPitch(1.12f)
     }
 }
