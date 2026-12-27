@@ -59,7 +59,7 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
         setContent {
             val scope = rememberCoroutineScope()
-            var orbState by remember { mutableStateOf(UltronOrbView.State.STANDBY) }
+            var orbState by remember { mutableStateOf(UltronOrbView.State.STANDBY) }; var currentEmotion by remember { mutableStateOf(SoulEmotion.CARING) }; var showAvatar by remember { mutableStateOf(true) }
             var transcript by remember { mutableStateOf(if (initialPrompt.isNotBlank()) initialPrompt else "awaiting_voice_stream...") }
             var replyText by remember { mutableStateOf("ROOT ACCESS GRANTED // SPEAK COMMAND") }
             var micLevel by remember { mutableFloatStateOf(0.15f) }
@@ -110,7 +110,7 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
                 scope.launch {
                     val res = agent.processCommand(cmd, UltronPrefs.getSoulMode(this@HackerPopupActivity), memories)
-                    replyText = res.text
+                    replyText = res.text; currentEmotion = res.emotion
                     logs.add(stamp(res.logLine))
                     msgs.add(ChatMessage((System.currentTimeMillis() + 1).toString(), "Ultron", res.text, System.currentTimeMillis()))
                     UltronPrefs.saveMessages(this@HackerPopupActivity, msgs)
@@ -280,8 +280,7 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 fontSize = 10.sp
                             )
                         }
-                        Text(
-                            text = "[EXIT]",
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { Text(text = if (showAvatar) "[ORB]" else "[FACE]", color = cyan, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.border(1.dp, cyan, RoundedCornerShape(4.dp)).clickable { showAvatar = !showAvatar }.padding(horizontal = 7.dp, vertical = 4.dp)); Text(text = "[EXIT]",
                             color = alertRed,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
@@ -289,8 +288,7 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             modifier = Modifier
                                 .border(1.dp, alertRed, RoundedCornerShape(4.dp))
                                 .clickable { finish() }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+                                .padding(horizontal = 8.dp, vertical = 4.dp)) }
                     }
 
                     // Orb + Live Audio Equalizer Waveform
@@ -298,14 +296,14 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        AndroidView(
+                        if (showAvatar) { UltronAvatarView(state = orbState, emotion = currentEmotion, micLevel = micLevel, modifier = Modifier.size(185.dp).clickable { startListening() }) } else { AndroidView(
                             factory = { ctx -> UltronOrbView(ctx) },
                             update = { view -> view.state = orbState },
                             modifier = Modifier
                                 .size(148.dp)
                                 .clickable { if (!isUnlocked) verifyVoice() else startListening() }
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
+                        } Spacer(modifier = Modifier.height(6.dp))
                         HackerWaveformBars(
                             level = if (orbState == UltronOrbView.State.LISTENING || orbState == UltronOrbView.State.SPEAKING) micLevel else 0.14f,
                             color = if (orbState == UltronOrbView.State.LISTENING) alertRed else matrixGreen
