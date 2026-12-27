@@ -1,4 +1,5 @@
 package com.ultron.ai
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -13,7 +14,6 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import com.ultron.ai.MainActivity
 import androidx.core.app.NotificationCompat
 
 class UltronWakeService : Service() {
@@ -23,7 +23,9 @@ class UltronWakeService : Service() {
         const val ACTION_STOP = "com.ultron.ai.action.STOP_WAKE"
         const val EXTRA_WAKE_PROMPT = "extra_wake_prompt"
         private const val CHANNEL_ID = "ultron_wake_channel"
+        private const val POPUP_CHANNEL_ID = "ultron_popup_channel"
         private const val NOTIF_ID = 2026
+        private const val POPUP_NOTIF_ID = 2027
     }
 
     private var recognizer: SpeechRecognizer? = null
@@ -34,7 +36,7 @@ class UltronWakeService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        createNotificationChannel()
+        createNotificationChannels()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -60,7 +62,6 @@ class UltronWakeService : Service() {
         if (!isRunning || isListening) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             updateNotification("Speech recognizer unavailable")
-        
             return
         }
 
@@ -78,8 +79,11 @@ class UltronWakeService : Service() {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            if (UltronPrefs.isOfflineOnly(this@UltronWakeService)) {
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            }
         }
-        
+
         isListening = true
         try {
             recognizer?.startListening(intent)
@@ -97,14 +101,50 @@ class UltronWakeService : Service() {
         if (!Regex("(?i)\\bultron\\b").containsMatchIn(cleanSpoken)) return
 
         val now = System.currentTimeMillis()
-        if (now - lastWakeLaunchMs < 3500L) return
+        if (now - lastWakeLaunchMs < 4000L) return
         lastWakeLaunchMs = now
 
         val cleanedPrompt = cleanSpoken
             .replace(Regex("(?i)\\bultron\\b"), "")
             .trim()
-            .ifEmpty { cleanSpoken }
-    
+            .ifEmpty { "ultron" }
+
+        stopWakeListening()
+        launchHackerPopup(cleanedPrompt)
+        scheduleRestart(3500L)
+    }
+
+    private fun launchHackerPopup(prompt: String) {
+        val popupIntent = Intent(this, HackerPopupActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            putExtra(EXTRA_WAKE_PROMPT, prompt)
+        }
+
+        try {
+            startActivity(popupIntent)
+        } catch (_: Exception) {
+        }
+
+        val fullScreenPending = PendingIntent.getActivity(
+            this,
+            POPUP_NOTIF_ID,
+            popupIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notif = NotificationCompat.Builder(this, POPUP_CHANNEL_ID)
+            .setContentTitle("ULTRON AI Activated")
+            .setContentText("Tap to open live hacker HUD")
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setFullScreenIntent(fullScreenPending, true)
+            .setContentIntent(fullScreenPending)
+            .setAutoCancel(true)
+            .build()
+
+        val manager = getSystemService(NotificationManager::class.java)
+        manager?.notify(POPUP_NOTIF_ID, notif)
     }
 
     private val listener = object : RecognitionListener {
@@ -164,36 +204,37 @@ class UltronWakeService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         manager?.notify(NOTIF_ID, buildNotification(text))
     }
-      private fun buildNotification(text: String): Notification {
-    val openIntent = Intent(this, MainActivity::class.java).apply {
-        addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
+    private fun buildNotification(text: String): Notification {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            0,
+            openIntent,
+            PendingIntent.FLAG_IMMUTABLE
+        )
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("Ultron Wake Service")
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentIntent(pendingIntent)
+            .setOngoing(true)
+            .build()
     }
 
-    val pendingIntent = PendingIntent.getActivity(
-        this,
-        0,
-        openIntent,
-        PendingIntent.FLAG_IMMUTABLE
-    )
-
-    return NotificationCompat.Builder(this, CHANNEL_ID)
-        .setContentTitle("Ultron Wake Service")
-        .setContentText(text)
-        .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-        .setContentIntent(pendingIntent)
-        .setOngoing(true)
-        .build()
-}
-      
-    private fun createNotificationChannel() {
+    private fun createNotificationChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(NotificationManager::class.java)
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Ultron Wake Service",
-                NotificationManager.IMPORTANCE_LOW
+            manager?.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Ultron Wake Service", NotificationManager.IMPORTANCE_LOW)
             )
-            manager?.createNotificationChannel(channel)
+            manager?.createNotificationChannel(
+                NotificationChannel(POPUP_CHANNEL_ID, "Ultron Live Popup", NotificationManager.IMPORTANCE_HIGH)
+            )
         }
     }
 
