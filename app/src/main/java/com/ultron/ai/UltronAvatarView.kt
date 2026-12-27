@@ -3,7 +3,9 @@ package com.ultron.ai
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.ConsoleMessage
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -16,7 +18,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,7 +41,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 
-@SuppressLint("SetJavaScriptEnabled")
+private class UltronAvatarBridge(
+    private val onStatus: (String) -> Unit
+) {
+    @JavascriptInterface
+    fun reportStatus(msg: String) {
+        onStatus(msg.take(36))
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
 fun UltronAvatarView(
     state: UltronOrbView.State,
@@ -50,14 +60,14 @@ fun UltronAvatarView(
 ) {
     val context = LocalContext.current
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
-    var webStatus by remember { mutableStateOf("INITIALIZING 3D...") }
+    var webStatus by remember { mutableStateOf("STARTING 3D...") }
 
     val htmlAsset = remember {
         try {
             context.assets.open("vrm_avatar.html").bufferedReader().use { it.readText() }
         } catch (e: Exception) {
             webStatus = "ASSET ERR: ${e.message ?: "missing"}"
-            "<html><body style='color:#00f0ff;font-family:monospace;text-align:center;'>Avatar asset missing</body></html>"
+            "<html><body style='background:#020b0e;color:#00f0ff;font-family:monospace;text-align:center;padding-top:80px;'>Avatar asset missing</body></html>"
         }
     }
 
@@ -95,13 +105,18 @@ fun UltronAvatarView(
         Box(
             modifier = modifier
                 .background(Color(0xFF020B0E), RoundedCornerShape(18.dp))
-                .border(1.5.dp, accentColor.copy(alpha = 0.7f), RoundedCornerShape(18.dp)),
+                .border(1.5.dp, accentColor.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+                .padding(3.dp),
             contentAlignment = Alignment.Center
         ) {
             AndroidView(
-                modifier = Modifier.fillMaxSize().padding(2.dp),
+                modifier = Modifier.size(214.dp),
                 factory = { ctx ->
                     WebView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
                         setBackgroundColor(AndroidColor.rgb(2, 11, 14))
                         overScrollMode = View.OVER_SCROLL_NEVER
                         isVerticalScrollBarEnabled = false
@@ -112,6 +127,8 @@ fun UltronAvatarView(
                             domStorageEnabled = true
                             allowFileAccess = true
                             allowContentAccess = true
+                            useWideViewPort = true
+                            loadWithOverviewMode = true
                             @Suppress("DEPRECATION")
                             allowFileAccessFromFileURLs = true
                             @Suppress("DEPRECATION")
@@ -121,10 +138,15 @@ fun UltronAvatarView(
                             cacheMode = WebSettings.LOAD_DEFAULT
                         }
 
+                        addJavascriptInterface(
+                            UltronAvatarBridge { msg -> post { webStatus = msg } },
+                            "UltronBridge"
+                        )
+
                         webChromeClient = object : WebChromeClient() {
                             override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
                                 if (consoleMessage != null && consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-                                    webStatus = "JS: ${consoleMessage.message().take(34)}"
+                                    post { webStatus = "JS: ${consoleMessage.message().take(30)}" }
                                 }
                                 return super.onConsoleMessage(consoleMessage)
                             }
@@ -132,7 +154,6 @@ fun UltronAvatarView(
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
-                                webStatus = "3D ENGINE OK"
                                 view?.evaluateJavascript("if (window.setUltronState) window.setUltronState('$stateStr');", null)
                                 view?.evaluateJavascript("if (window.setUltronEmotion) window.setUltronEmotion('$emotionStr');", null)
                             }
@@ -144,7 +165,7 @@ fun UltronAvatarView(
                             ) {
                                 super.onReceivedError(view, request, error)
                                 if (request?.isForMainFrame == true) {
-                                    webStatus = "NET ERR: ${error?.description?.toString()?.take(26) ?: "failed"}"
+                                    post { webStatus = "NET: ${error?.description?.toString()?.take(24) ?: "failed"}" }
                                 }
                             }
                         }
