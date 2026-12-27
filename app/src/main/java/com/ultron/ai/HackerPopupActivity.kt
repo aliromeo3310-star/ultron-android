@@ -118,7 +118,7 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         UltronPrefs.saveMemories(this@HackerPopupActivity, memories + it)
                     }
                     orbState = UltronOrbView.State.SPEAKING
-                    tts?.speak(res.text, TextToSpeech.QUEUE_FLUSH, null, "ultron_popup")
+                    tts?.speak(res.speakText, TextToSpeech.QUEUE_FLUSH, null, "ultron_popup")
                 }
             }
 
