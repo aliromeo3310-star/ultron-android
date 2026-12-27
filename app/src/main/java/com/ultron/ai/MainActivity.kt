@@ -685,9 +685,13 @@ private fun SoulScreen(
                     Text(mode.label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     Text(
                         when (mode) {
+                            SoulMode.CARING -> "Naram, meethi aur khayal rakhne wali larki ki shakhsiat."
+                            SoulMode.HAPPY -> "Khush mizaj, pyari aur energetic andaaz."
+                            SoulMode.SAD -> "Halke jazbaati aur naram udas andaaz."
+                            SoulMode.ANGRY -> "Thora naraz aur tez attitude wala andaaz."
                             SoulMode.FOCUS -> "Short, direct, fast task execution."
                             SoulMode.CREATIVE -> "Expressive, inventive, idea-focused replies."
-                            SoulMode.BALANCE -> "Calm, helpful everyday personal assistant."
+                            SoulMode.BALANCE -> "Calm, caring everyday personal companion."
                         },
                         color = Color(0xFFB7D3E0),
                         fontSize = 13.sp
