@@ -126,7 +126,7 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
                 val recIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, UltronPrefs.getLanguageTag(this@HackerPopupActivity).let { if (it == "auto") Locale.getDefault().toLanguageTag() else it })
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     if (UltronPrefs.isOfflineOnly(this@HackerPopupActivity) || !agent.isOnline()) {
                         putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
@@ -134,9 +134,11 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
                 speechRecognizer?.startListening(recIntent)
             }
-
+            var isUnlocked by remember { mutableStateOf(!(UltronVoiceLock.isEnabled(this@HackerPopupActivity) && UltronVoiceLock.hasVoiceprint(this@HackerPopupActivity))) }
+            var isVerifying by remember { mutableStateOf(false) }
+            fun verifyVoice() { if (ContextCompat.checkSelfPermission(this@HackerPopupActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { replyText = "Grant Microphone permission in Settings."; logs.add("[LOCK] RECORD_AUDIO missing"); return }; isVerifying = true; orbState = UltronOrbView.State.THINKING; replyText = "Speak for 2 seconds to verify your voice..."; logs.add("[LOCK] Sampling voiceprint..."); scope.launch { val (matched, score) = UltronVoiceLock.verify(this@HackerPopupActivity); isVerifying = false; val pct = (score * 100).toInt(); if (matched) { isUnlocked = true; logs.add("[LOCK] VERIFIED ($pct%) - UNLOCKED"); replyText = "Voice verified. Listening..."; startListening() } else { orbState = UltronOrbView.State.STANDBY; logs.add("[LOCK] MISMATCH ($pct%) - ACCESS DENIED"); replyText = "Voice did not match ($pct%). Tap VERIFY VOICE to retry." } } }
             LaunchedEffect(Unit) {
-                if (initialPrompt.isNotBlank() && !initialPrompt.equals("ultron", ignoreCase = true)) {
+                if (!isUnlocked) { verifyVoice() } else if (initialPrompt.isNotBlank() && !initialPrompt.equals("ultron", ignoreCase = true)) {
                     runCommand(initialPrompt)
                 } else {
                     startListening()
@@ -211,7 +213,7 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 update = { view -> view.state = orbState },
                                 modifier = Modifier
                                     .size(180.dp)
-                                    .clickable { startListening() }
+                                    .clickable { if (isUnlocked) startListening() else verifyVoice() }
                             )
                         }
 
@@ -247,11 +249,11 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Button(
-                                onClick = { startListening() },
+                                onClick = { if (isUnlocked) startListening() else verifyVoice() },
                                 modifier = Modifier.weight(1f),
                                 colors = ButtonDefaults.buttonColors(containerColor = green, contentColor = Color.Black)
                             ) {
-                                Text("LISTEN NOW", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                                Text(if (isUnlocked) "LISTEN NOW" else "VERIFY VOICE", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
                             }
                             OutlinedButton(
                                 onClick = { finish() },
@@ -269,7 +271,9 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            tts?.language = Locale.US
+            val target = UltronPrefs.getLocale(this)
+            val res = tts?.setLanguage(target)
+            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) tts?.language = Locale.US
         }
     }
 
