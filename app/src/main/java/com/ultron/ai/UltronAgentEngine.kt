@@ -131,7 +131,8 @@ class UltronAgentEngine(private val context: Context) {
     data class AgentReply(
         val text: String,
         val logLine: String,
-        val savedMemory: MemoryItem? = null
+        val savedMemory: MemoryItem? = null,
+        val speakText: String = text
     )
 
     private var torchOn = false
@@ -308,7 +309,12 @@ class UltronAgentEngine(private val context: Context) {
         val apiKey = UltronPrefs.getApiKey(context)
         if (!offlineOnly && apiKey.isNotEmpty() && isOnline()) {
                   val (onlineReply, statusInfo) = askGeminiOnline(apiKey, input, soulMode, memories)
-                  if (onlineReply != null) { return AgentReply(onlineReply, statusInfo) }
+                  if (onlineReply != null) { 
+                    val parts = onlineReply.split("|||")
+                    val displayText = parts.getOrNull(0)?.trim().orEmpty().ifEmpty { onlineReply }
+                    val spokenText = parts.getOrNull(1)?.trim().orEmpty().ifEmpty { displayText }
+                    return AgentReply(displayText, statusInfo, speakText = spokenText)
+                 }
                   val webReply = askWebInstantAnswer(input)
                   if (webReply != null) { return AgentReply(webReply, "[ONLINE-WEB] Live answer fetched") }
                   return AgentReply("Online AI error: $statusInfo", "[GEMINI-ERR] $statusInfo")
@@ -376,7 +382,7 @@ class UltronAgentEngine(private val context: Context) {
             val memContext = if (memories.isEmpty()) "" else
                 "\nUser memories:\n" + memories.takeLast(5).joinToString("\n") { "- ${it.content}" }
             val systemText =
-                "You are ULTRON, a friendly personal voice assistant in ${soulMode.label} mode. Always reply in 1-2 short natural sentences in pure Roman Urdu (Urdu written in English letters, no Urdu script, no markdown, no bullets). Example: 'Ji bilkul, main theek hoon! Bataein aaj kya kaam karna hai?' Only use English if the user asks strictly in English.$memContext"
+                "You are ULTRON, a friendly personal voice assistant in ${soulMode.label} mode. Reply briefly in 1-2 short natural sentences. Format STRICTLY as: ROMAN_URDU ||| URDU_SCRIPT — put pure Roman Urdu before '|||' and the exact same reply in natural Urdu script after '|||' so TTS pronounces it naturally. No markdown, no bullets. Example: Ji boliye, main hazir hoon! ||| جی بولیے، میں حاضر ہوں! $memContext"
 
             val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
             val conn = (url.openConnection() as HttpURLConnection).apply {
