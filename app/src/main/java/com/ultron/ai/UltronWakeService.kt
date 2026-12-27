@@ -91,9 +91,6 @@ const val ACTION_RESUME = "com.ultron.ai.action.RESUME_WAKE"
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, UltronPrefs.getLanguageTag(this@UltronWakeService).let { if (it == "auto") java.util.Locale.getDefault().toLanguageTag() else it })
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            if (UltronPrefs.isOfflineOnly(this@UltronWakeService)) {
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            }
         }
 
         isListening = true
@@ -110,7 +107,11 @@ const val ACTION_RESUME = "com.ultron.ai.action.RESUME_WAKE"
     private fun handleWakePhrase(spoken: String?) {
         val cleanSpoken = spoken?.trim().orEmpty()
         if (cleanSpoken.isEmpty()) return
-        val hasWake = Regex("(?i)\\bultron\\b").containsMatchIn(cleanSpoken) || cleanSpoken.contains("الٹرون")
+        val hasWake = Regex("(?i)\\b(ultron|altron|oltron|ultran|tron)\\b").containsMatchIn(cleanSpoken) ||
+            cleanSpoken.contains("الٹرون") ||
+            cleanSpoken.contains("ٹرون") ||
+            cleanSpoken.contains("ولٹرون") ||
+            cleanSpoken.contains("الٹرا")
         if (!hasWake) return
 
         val now = System.currentTimeMillis()
@@ -118,7 +119,7 @@ const val ACTION_RESUME = "com.ultron.ai.action.RESUME_WAKE"
         lastWakeLaunchMs = now
 
         val cleanedPrompt = cleanSpoken
-            .replace(Regex("(?i)\\bultron\\b"), "").replace("الٹرون", "")
+            .replace(Regex("(?i)\\b(ultron|altron|oltron|ultran|tron)\\b"), "").replace("الٹرون", "").replace("ٹرون", "").replace("ولٹرون", "")
             .trim()
             .ifEmpty { "ultron" }
 
