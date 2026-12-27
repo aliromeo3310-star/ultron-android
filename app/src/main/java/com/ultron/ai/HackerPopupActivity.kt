@@ -162,7 +162,7 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                         if (isPopupActive && isMicActive) startListening()
                                     }
                                 }
-                            } else {
+                            } else if (error == 11 || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) { orbState = UltronOrbView.State.STANDBY; speechRecognizer?.destroy(); speechRecognizer = null; logs.add(stamp("[MIC ] Reconnecting speech service (code=$error)...")); if (isPopupActive && isMicActive) { scope.launch { delay(1500L); if (isPopupActive && isMicActive) startListening() } } } else {
                                 orbState = UltronOrbView.State.STANDBY
                                 if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                                     isMicActive = false
