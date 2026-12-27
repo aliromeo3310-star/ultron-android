@@ -1,13 +1,24 @@
 package com.ultron.ai
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -23,57 +34,224 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.launch
+import java.util.Locale
 
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
+
+    private var tts: TextToSpeech? = null
+    private lateinit var agent: UltronAgentEngine
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        agent = UltronAgentEngine(this)
+        tts = TextToSpeech(this, this)
 
         setContent {
-            var isExpectingCommand by remember { mutableStateOf(false) }
+            val scope = rememberCoroutineScope()
             var activeScreen by remember { mutableStateOf("Home") }
-            var voiceStatusText by remember { mutableStateOf("Voice engine optimized") }
+            var soulMode by remember { mutableStateOf(UltronPrefs.getSoulMode(this)) }
+            var memories by remember { mutableStateOf(UltronPrefs.loadMemories(this)) }
+            var messages by remember { mutableStateOf(UltronPrefs.loadMessages(this)) }
+            var wakeEnabled by remember { mutableStateOf(UltronPrefs.isWakeEnabled(this)) }
+            var offlineOnly by remember { mutableStateOf(UltronPrefs.isOfflineOnly(this)) }
+            var apiKey by remember { mutableStateOf(UltronPrefs.getApiKey(this)) }
+            var voiceStatusText by remember { mutableStateOf("Voice engine ready") }
+            var isListening by remember { mutableStateOf(false) }
+
+            val permissionLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestMultiplePermissions()
+            ) { result ->
+                val micOk = result[Manifest.permission.RECORD_AUDIO] == true
+                voiceStatusText = if (micOk) "Mic permission granted" else "Mic permission needed"
+            }
+
+            fun requestNeededPermissions() {
+                val perms = mutableListOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    perms.add(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                permissionLauncher.launch(perms.toTypedArray())
+            }
+
+            fun openHackerPopup() {
+                isListening = true
+                voiceStatusText = "Live HUD active"
+                startActivity(Intent(this@MainActivity, HackerPopupActivity::class.java))
+            }
+
+            fun toggleWakeService(enable: Boolean) {
+                if (enable && ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    requestNeededPermissions()
+                    voiceStatusText = "Grant Mic first, then turn ON Wake Service"
+                    return
+                }
+                wakeEnabled = enable
+                UltronPrefs.setWakeEnabled(this@MainActivity, enable)
+                val svc = Intent(this@MainActivity, UltronWakeService::class.java).apply {
+                    action = if (enable) UltronWakeService.ACTION_START else UltronWakeService.ACTION_STOP
+                }
+                if (enable) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        startForegroundService(svc)
+                    } else {
+                        startService(svc)
+                    }
+                    voiceStatusText = "Listening for \"Ultron\"..."
+                } else {
+                    startService(svc)
+                    voiceStatusText = "Wake service paused"
+                }
+            }
+
+            fun sendPrompt(text: String) {
+                val clean = text.trim()
+                if (clean.isEmpty()) return
+                val updatedWithUser = messages + ChatMessage(System.currentTimeMillis().toString(), "You", clean, System.currentTimeMillis())
+                messages = updatedWithUser
+                UltronPrefs.saveMessages(this@MainActivity, updatedWithUser)
+                voiceStatusText = "Processing..."
+
+                scope.launch {
+                    val res = agent.processCommand(clean, soulMode, memories)
+                    val updatedAll = updatedWithUser + ChatMessage((System.currentTimeMillis() + 1).toString(), "Ultron", res.text, System.currentTimeMillis())
+                    messages = updatedAll
+                    UltronPrefs.saveMessages(this@MainActivity, updatedAll)
+                    res.savedMemory?.let {
+                        val nextMem = memories + it
+                        memories = nextMem
+                        UltronPrefs.saveMemories(this@MainActivity, nextMem)
+                    }
+                    voiceStatusText = res.logLine
+                    tts?.speak(res.text, TextToSpeech.QUEUE_FLUSH, null, "ultron_main")
+                }
+            }
+
+            val briefItems = remember(messages, memories, wakeEnabled, offlineOnly) {
+                listOf(
+                    "Mode: ${if (offlineOnly) "Offline Only" else if (agent.isOnline()) "Online + Offline" else "Offline"} | Soul: ${soulMode.label}",
+                    "Memories: ${memories.size} | Wake Word: ${if (wakeEnabled) "ON" else "OFF"}"
+                )
+            }
 
             MaterialTheme(colorScheme = darkColorScheme()) {
                 when (activeScreen) {
                     "Home" -> {
                         UltronDashboardScreen(
-                            isListening = isExpectingCommand,
+                            isListening = isListening || wakeEnabled,
                             voiceStatusText = voiceStatusText,
-                            briefItems = listOf(
-                                "Neuralink: First human patient",
-                                "Global market shift towards"
-                            ),
+                            briefItems = briefItems,
                             onBackClick = { finish() },
                             onMemoryClick = { activeScreen = "Memory" },
                             onChatClick = { activeScreen = "Chat" },
                             onSoulClick = { activeScreen = "Soul" },
                             onSettingsClick = { activeScreen = "Settings" },
-                            onVoiceClick = {
-                                isExpectingCommand = !isExpectingCommand
-                                voiceStatusText = if (isExpectingCommand) {
-                                    "Listening for command..."
-                                } else {
-                                    "Voice engine optimized"
-                                }
-                            },
+                            onVoiceClick = { openHackerPopup() },
                             onHistoryClick = { activeScreen = "History" },
                             onHomeClick = { activeScreen = "Home" }
                         )
                     }
-
-                    else -> {
-                        UltronSubScreen(
-                            title = activeScreen,
+                    "Memory" -> {
+                        MemoryScreen(
+                            memories = memories,
+                            onAdd = { title, content ->
+                                val next = memories + MemoryItem(System.currentTimeMillis().toString(), title, content, System.currentTimeMillis())
+                                memories = next
+                                UltronPrefs.saveMemories(this@MainActivity, next)
+                                voiceStatusText = "Memory saved"
+                            },
+                            onDelete = { item ->
+                                val next = memories.filterNot { it.id == item.id }
+                                memories = next
+                                UltronPrefs.saveMemories(this@MainActivity, next)
+                            },
                             onBack = { activeScreen = "Home" }
                         )
+                    }
+                    "Chat" -> {
+                        ChatScreen(
+                            messages = messages,
+                            onSend = { sendPrompt(it) },
+                            onOpenVoiceHud = { openHackerPopup() },
+                            onBack = { activeScreen = "Home" }
+                        )
+                    }
+                    "Soul" -> {
+                        SoulScreen(
+                            currentMode = soulMode,
+                            onSelect = { mode ->
+                                soulMode = mode
+                                UltronPrefs.setSoulMode(this@MainActivity, mode)
+                                voiceStatusText = "Soul set to ${mode.label}"
+                            },
+                            onBack = { activeScreen = "Home" }
+                        )
+                    }
+                    "History" -> {
+                        HistoryScreen(
+                            messages = messages,
+                            onClear = {
+                                messages = emptyList()
+                                UltronPrefs.saveMessages(this@MainActivity, emptyList())
+                                voiceStatusText = "History cleared"
+                            },
+                            onBack = { activeScreen = "Home" }
+                        )
+                    }
+                    "Settings" -> {
+                        SettingsScreen(
+                            wakeEnabled = wakeEnabled,
+                            offlineOnly = offlineOnly,
+                            apiKey = apiKey,
+                            onToggleWake = { toggleWakeService(it) },
+                            onToggleOffline = {
+                                offlineOnly = it
+                                UltronPrefs.setOfflineOnly(this@MainActivity, it)
+                                voiceStatusText = if (it) "Offline mode ON" else "Online+Offline mode ON"
+                            },
+                            onSaveApiKey = {
+                                apiKey = it
+                                UltronPrefs.setApiKey(this@MainActivity, it)
+                                voiceStatusText = if (it.isBlank()) "API key cleared" else "Online AI key saved"
+                            },
+                            onRequestPermissions = { requestNeededPermissions() },
+                            onOpenOverlayPermission = {
+                                val intent = Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:$packageName")
+                                )
+                                startActivity(intent)
+                            },
+                            onTestVoice = {
+                                tts?.speak("Ultron AI online and ready for your command.", TextToSpeech.QUEUE_FLUSH, null, "ultron_test")
+                            },
+                            onLaunchHud = { openHackerPopup() },
+                            onBack = { activeScreen = "Home" }
+                        )
+                    }
+                    else -> {
+                        activeScreen = "Home"
                     }
                 }
             }
         }
+    }
+
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) {
+            tts?.language = Locale.US
+        }
+    }
+
+    override fun onDestroy() {
+        tts?.stop()
+        tts?.shutdown()
+        super.onDestroy()
     }
 }
 
@@ -147,7 +325,7 @@ fun UltronDashboardScreen(
                         letterSpacing = 1.2.sp
                     )
                     Text(
-                        text = if (isListening) "Listening..." else "Style Variant 1 (Top)",
+                        text = if (isListening) "Listening..." else "Personal AI Agent",
                         color = cyanNeon.copy(alpha = 0.85f),
                         fontSize = 12.sp
                     )
@@ -205,8 +383,17 @@ fun UltronDashboardScreen(
                             )
                         )
                         .border(2.dp, cyanNeon.copy(alpha = 0.7f), CircleShape)
-                        .clickable { onVoiceClick() }
-                )
+                        .clickable { onVoiceClick() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "LIVE",
+                        color = Color(0xFF031018),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
             }
 
             Row(
@@ -238,11 +425,13 @@ fun UltronDashboardScreen(
                         }
                     }
                     Text(
-                        text = "+7 MORE",
+                        text = "TAP ORB FOR HUD",
                         color = cyanNeon,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(top = 4.dp)
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .clickable { onVoiceClick() }
                     )
                 }
 
@@ -275,8 +464,324 @@ fun UltronDashboardScreen(
                             trackColor = Color(0xFF173142)
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text("• $voiceStatusText", color = Color(0xFFB7D3E0), fontSize = 11.sp)
+                        Text("• $voiceStatusText", color = Color(0xFFB7D3E0), fontSize = 11.sp, maxLines = 2)
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScreenHeader(title: String, onBack: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color(0xFF28E6FF))
+        }
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(title, color = Color(0xFF28E6FF), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun MemoryScreen(
+    memories: List<MemoryItem>,
+    onAdd: (String, String) -> Unit,
+    onDelete: (MemoryItem) -> Unit,
+    onBack: () -> Unit
+) {
+    var title by remember { mutableStateOf("") }
+    var content by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF050B11))
+            .padding(16.dp)
+    ) {
+        ScreenHeader("MEMORY VAULT", onBack)
+        OutlinedTextField(
+            value = title,
+            onValueChange = { title = it },
+            label = { Text("Title") },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedTextField(
+            value = content,
+            onValueChange = { content = it },
+            label = { Text("What should Ultron remember?") },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Button(
+            onClick = {
+                if (content.isNotBlank()) {
+                    onAdd(title.ifBlank { content.take(24) }, content.trim())
+                    title = ""
+                    content = ""
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Save Memory")
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(memories.reversed(), key = { it.id }) { item ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0C1A24))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.title, color = Color(0xFF28E6FF), fontWeight = FontWeight.Bold)
+                            Text(item.content, color = Color.White, fontSize = 13.sp)
+                        }
+                        IconButton(onClick = { onDelete(item) }) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color(0xFFFF5C7A))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatScreen(
+    messages: List<ChatMessage>,
+    onSend: (String) -> Unit,
+    onOpenVoiceHud: () -> Unit,
+    onBack: () -> Unit
+) {
+    var input by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF050B11))
+            .padding(16.dp)
+    ) {
+        ScreenHeader("ULTRON CHAT", onBack)
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(messages, key = { it.id }) { msg ->
+                val isUser = msg.sender == "You"
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isUser) Color(0xFF102A3A) else Color(0xFF091B14)
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            msg.sender,
+                            color = if (isUser) Color(0xFF28E6FF) else Color(0xFF00FF66),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                        Text(msg.text, color = Color.White, fontSize = 14.sp)
+                    }
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                placeholder = { Text("Ask or say: open youtube, battery...") },
+                modifier = Modifier.weight(1f),
+                singleLine = true
+            )
+            IconButton(onClick = onOpenVoiceHud) {
+                Icon(Icons.Default.Mic, contentDescription = "Voice HUD", tint = Color(0xFF00FF66))
+            }
+            Button(onClick = {
+                if (input.isNotBlank()) {
+                    onSend(input)
+                    input = ""
+                }
+            }) {
+                Text("Send")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SoulScreen(
+    currentMode: SoulMode,
+    onSelect: (SoulMode) -> Unit,
+    onBack: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF050B11))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        ScreenHeader("SOUL MODE", onBack)
+        Text("Choose Ultron's personality and response style:", color = Color(0xFFB7D3E0))
+        SoulMode.values().forEach { mode ->
+            val selected = mode == currentMode
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelect(mode) },
+                shape = RoundedCornerShape(14.dp),
+                color = if (selected) Color(0xFF1A2842) else Color(0xFF0B1520),
+                border = BorderStroke(1.5.dp, if (selected) Color(0xFFB36CFF) else Color(0xFF28E6FF).copy(alpha = 0.35f))
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(mode.label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text(
+                        when (mode) {
+                            SoulMode.FOCUS -> "Short, direct, fast task execution."
+                            SoulMode.CREATIVE -> "Expressive, inventive, idea-focused replies."
+                            SoulMode.BALANCE -> "Calm, helpful everyday personal assistant."
+                        },
+                        color = Color(0xFFB7D3E0),
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryScreen(
+    messages: List<ChatMessage>,
+    onClear: () -> Unit,
+    onBack: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF050B11))
+            .padding(16.dp)
+    ) {
+        ScreenHeader("HISTORY", onBack)
+        Button(onClick = onClear, modifier = Modifier.fillMaxWidth()) {
+            Text("Clear All History")
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(messages.reversed(), key = { it.id }) { msg ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0C1A24))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(msg.sender, color = Color(0xFF28E6FF), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(msg.text, color = Color.White, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreen(
+    wakeEnabled: Boolean,
+    offlineOnly: Boolean,
+    apiKey: String,
+    onToggleWake: (Boolean) -> Unit,
+    onToggleOffline: (Boolean) -> Unit,
+    onSaveApiKey: (String) -> Unit,
+    onRequestPermissions: () -> Unit,
+    onOpenOverlayPermission: () -> Unit,
+    onTestVoice: () -> Unit,
+    onLaunchHud: () -> Unit,
+    onBack: () -> Unit
+) {
+    var keyDraft by remember(apiKey) { mutableStateOf(apiKey) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF050B11))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item { ScreenHeader("SETTINGS", onBack) }
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Hey Ultron Wake Service", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Background voice trigger for hacker popup", color = Color(0xFF8FA9B8), fontSize = 12.sp)
+                }
+                Switch(checked = wakeEnabled, onCheckedChange = onToggleWake)
+            }
+        }
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Offline Only Mode", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Run only on-device commands", color = Color(0xFF8FA9B8), fontSize = 12.sp)
+                }
+                Switch(checked = offlineOnly, onCheckedChange = onToggleOffline)
+            }
+        }
+        item {
+            OutlinedTextField(
+                value = keyDraft,
+                onValueChange = { keyDraft = it },
+                label = { Text("Gemini API Key (Optional for Online AI)") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Button(onClick = { onSaveApiKey(keyDraft) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Save API Key")
+            }
+        }
+        item {
+            Button(onClick = onRequestPermissions, modifier = Modifier.fillMaxWidth()) {
+                Text("Grant Mic / Camera / Notification Permissions")
+            }
+        }
+        item {
+            OutlinedButton(onClick = onOpenOverlayPermission, modifier = Modifier.fillMaxWidth()) {
+                Text("Allow Display Over Other Apps (Popup)")
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = onTestVoice, modifier = Modifier.weight(1f)) {
+                    Text("Test Voice")
+                }
+                Button(onClick = onLaunchHud, modifier = Modifier.weight(1f)) {
+                    Text("Open Live HUD")
                 }
             }
         }
@@ -356,27 +861,6 @@ private fun UltronBottomBar(
                     indicatorColor = Color.Transparent
                 )
             )
-        }
-    }
-}
-
-@Composable
-private fun UltronSubScreen(
-    title: String,
-    onBack: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF050B11))
-            .padding(20.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(text = title, color = Color(0xFF28E6FF), fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Spacer(modifier = Modifier.height(16.dp))
-        Button(onClick = onBack) {
-            Text("Back to Ultron AI")
         }
     }
 }
