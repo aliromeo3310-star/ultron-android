@@ -133,14 +133,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         UltronPrefs.saveMemories(this@MainActivity, nextMem)
                     }
                     voiceStatusText = res.logLine
-                    tts?.speak(res.text, TextToSpeech.QUEUE_FLUSH, null, "ultron_main")
+                    tts?.speak(res.speakText, TextToSpeech.QUEUE_FLUSH, null, "ultron_main")
                 }
             }
 
-            val briefItems = remember(messages, memories, wakeEnabled, offlineOnly) {
+            val briefItems = remember(messages, memories, wakeEnabled, apiKey) {
                 listOf(
-                    "Mode: ${if (offlineOnly) "Offline Only" else if (agent.isOnline()) "Online + Offline" else "Offline"} | Soul: ${soulMode.label}",
-                    "Memories: ${memories.size} | Wake Word: ${if (wakeEnabled) "ON" else "OFF"}"
+                    "Mode: ${if (apiKey.isNotBlank()) "ONLINE // GEMINI" else "ONLINE // WEB"}",
+                    "Wake: ${if (wakeEnabled) "ON" else "OFF"} | Mem: ${memories.size}"
                 )
             }
 
