@@ -303,7 +303,8 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 .size(148.dp)
                                 .clickable { if (!isUnlocked) verifyVoice() else startListening() }
                         )
-                        } Spacer(modifier = Modifier.height(6.dp))
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
                         HackerWaveformBars(
                             level = if (orbState == UltronOrbView.State.LISTENING || orbState == UltronOrbView.State.SPEAKING) micLevel else 0.14f,
                             color = if (orbState == UltronOrbView.State.LISTENING) alertRed else matrixGreen
