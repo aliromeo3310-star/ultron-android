@@ -62,7 +62,7 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var micLevel by remember { mutableFloatStateOf(0.15f) }
             var cursorOn by remember { mutableStateOf(true) }
             var isUnlocked by remember {
-                mutableStateOf(!(UltronVoiceLock.isEnabled(this@HackerPopupActivity) && UltronVoiceLock.hasVoiceprint(this@HackerPopupActivity)))
+                mutableStateOf(true)
             }
             var isVerifying by remember { mutableStateOf(false) }
 
@@ -172,7 +172,7 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (langTag == "auto") Locale.getDefault().toLanguageTag() else langTag)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    if (UltronPrefs.isOfflineOnly(this@HackerPopupActivity) || !agent.isOnline()) {
+                    if (UltronPrefs.isOfflineOnly(this@HackerPopupActivity)) {
                         putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                     }
                 }
@@ -400,6 +400,23 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 tts?.language = Locale.US
             }
         }
+    }
+    override fun onResume() {
+        super.onResume()
+        if (UltronPrefs.isWakeEnabled(this)) {
+            startService(Intent(this, UltronWakeService::class.java).apply {
+                action = UltronWakeService.ACTION_PAUSE
+            })
+        }
+    }
+
+    override fun onPause() {
+        if (UltronPrefs.isWakeEnabled(this)) {
+            startService(Intent(this, UltronWakeService::class.java).apply {
+                action = UltronWakeService.ACTION_RESUME
+            })
+        }
+        super.onPause()
     }
 
     override fun onDestroy() {
