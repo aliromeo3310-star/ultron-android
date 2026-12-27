@@ -63,7 +63,7 @@ const val ACTION_RESUME = "com.ultron.ai.action.RESUME_WAKE"
             }
             else -> {
                 isRunning = true
-                startForeground(NOTIF_ID, buildNotification("Listening for \"Ultron\"..."))
+                startForeground(NOTIF_ID, buildNotification("Ultron listening in background — say Ultron"))
                 startWakeListening()
             }
         }
@@ -107,11 +107,9 @@ const val ACTION_RESUME = "com.ultron.ai.action.RESUME_WAKE"
     private fun handleWakePhrase(spoken: String?) {
         val cleanSpoken = spoken?.trim().orEmpty()
         if (cleanSpoken.isEmpty()) return
-        val hasWake = Regex("(?i)\\b(ultron|altron|oltron|ultran|tron)\\b").containsMatchIn(cleanSpoken) ||
-            cleanSpoken.contains("الٹرون") ||
-            cleanSpoken.contains("ٹرون") ||
-            cleanSpoken.contains("ولٹرون") ||
-            cleanSpoken.contains("الٹرا")
+        val lowerSpoken = cleanSpoken.lowercase(java.util.Locale.getDefault())
+        val hasWake = listOf("ultron", "altron", "oltron", "ultran", "tron", "الٹرون", "ٹرون", "ولٹرون", "الٹرا")
+            .any { lowerSpoken.contains(it) }
         if (!hasWake) return
 
         val now = System.currentTimeMillis()
