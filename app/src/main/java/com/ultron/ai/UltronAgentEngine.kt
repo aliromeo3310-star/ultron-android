@@ -32,6 +32,18 @@ object UltronPrefs {
     private const val KEY_MEMORIES = "saved_memories"
     private const val KEY_HISTORY = "chat_history"
     private const val KEY_WAKE_ENABLED = "wake_enabled"
+    private const val KEY_LANG = "voice_language_tag"
+
+    fun getLanguageTag(ctx: Context): String = prefs(ctx).getString(KEY_LANG, "ur-PK") ?: "ur-PK"
+    fun setLanguageTag(ctx: Context, tag: String) = prefs(ctx).edit().putString(KEY_LANG, tag).apply()
+
+    fun getLocale(ctx: Context): Locale {
+        return when (getLanguageTag(ctx)) {
+            "ur-PK" -> Locale("ur", "PK")
+            "en-US" -> Locale.US
+            else -> Locale.getDefault()
+        }
+    }
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
 
@@ -144,7 +156,7 @@ class UltronAgentEngine(private val context: Context) {
         val lower = input.lowercase(Locale.getDefault())
 
         // 1. Memory save command (works offline)
-        if (lower.startsWith("remember ") || lower.startsWith("yaad rakho ") || lower.startsWith("save memory ")) {
+        if (lower.startsWith("یاد رکھو ") || lower.startsWith("remember ") || lower.startsWith("yaad rakho ") || lower.startsWith("save memory ")) {
             val content = input
                 .removePrefix("remember ")
                 .removePrefix("Remember ")
@@ -152,6 +164,7 @@ class UltronAgentEngine(private val context: Context) {
                 .removePrefix("Yaad rakho ")
                 .removePrefix("save memory ")
                 .removePrefix("Save memory ")
+            .removePrefix("یاد رکھو ")
                 .trim()
             if (content.isNotEmpty()) {
                 val item = MemoryItem(
@@ -165,17 +178,17 @@ class UltronAgentEngine(private val context: Context) {
         }
 
         // 2. Time & Date (offline)
-        if (lower.contains("time") || lower.contains("waqt") || lower.contains("baj")) {
+        if (lower.contains("وقت") || lower.contains("time") || lower.contains("waqt") || lower.contains("baj")) {
             val timeStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
             return AgentReply("The current time is $timeStr.", "[OFFLINE] Clock readout")
         }
-        if (lower.contains("date") || lower.contains("tarikh") || lower.contains("today")) {
+        if (lower.contains("تاریخ") || lower.contains("date") || lower.contains("tarikh") || lower.contains("today")) {
             val dateStr = SimpleDateFormat("EEEE, dd MMMM yyyy", Locale.getDefault()).format(Date())
             return AgentReply("Today is $dateStr.", "[OFFLINE] Calendar readout")
         }
 
         // 3. Battery (offline)
-        if (lower.contains("battery") || lower.contains("charge")) {
+        if (lower.contains("بیٹری") || lower.contains("battery") || lower.contains("charge")) {
             val bm = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             val level = bm?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
             val scale = bm?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
@@ -187,9 +200,9 @@ class UltronAgentEngine(private val context: Context) {
         }
 
         // 4. Flashlight / Torch (offline)
-        if (lower.contains("flashlight") || lower.contains("torch") || lower.contains("light")) {
-            val turnOff = lower.contains("off") || lower.contains("band")
-            val turnOn = lower.contains("on") || lower.contains("jalao") || lower.contains("kholo")
+        if (lower.contains("ٹارچ") || lower.contains("لائٹ") || lower.contains("flashlight") || lower.contains("torch") || lower.contains("light")) {
+            val turnOff = lower.contains("off") || lower.contains("band") || lower.contains("بند")
+            val turnOn = lower.contains("on") || lower.contains("jalao") || lower.contains("kholo") || lower.contains("آن") || lower.contains("جلاؤ")
             if (turnOn || turnOff) {
                 return try {
                     val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
