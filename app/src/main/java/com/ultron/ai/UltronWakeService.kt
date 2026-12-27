@@ -21,6 +21,8 @@ class UltronWakeService : Service() {
     companion object {
         const val ACTION_START = "com.ultron.ai.action.START_WAKE"
         const val ACTION_STOP = "com.ultron.ai.action.STOP_WAKE"
+const val ACTION_PAUSE = "com.ultron.ai.action.PAUSE_WAKE"
+const val ACTION_RESUME = "com.ultron.ai.action.RESUME_WAKE"
         const val EXTRA_WAKE_PROMPT = "extra_wake_prompt"
         private const val CHANNEL_ID = "ultron_wake_channel"
         private const val POPUP_CHANNEL_ID = "ultron_popup_channel"
@@ -31,6 +33,7 @@ class UltronWakeService : Service() {
     private var recognizer: SpeechRecognizer? = null
     private var isListening = false
     private var isRunning = false
+    private var isPaused = false
     private var lastWakeLaunchMs = 0L
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
@@ -49,6 +52,15 @@ class UltronWakeService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
+            ACTION_PAUSE -> {
+                isPaused = true
+                mainHandler.removeCallbacksAndMessages(null)
+                stopWakeListening()
+            }
+            ACTION_RESUME -> {
+                isPaused = false
+                if (isRunning) startWakeListening()
+            }
             else -> {
                 isRunning = true
                 startForeground(NOTIF_ID, buildNotification("Listening for \"Ultron\"..."))
@@ -59,7 +71,7 @@ class UltronWakeService : Service() {
     }
 
     private fun startWakeListening() {
-        if (!isRunning || isListening) return
+        if (!isRunning || isPaused || isListening) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             updateNotification("Speech recognizer unavailable")
             return
@@ -164,14 +176,20 @@ class UltronWakeService : Service() {
         override fun onError(error: Int) {
             isListening = false
             stopWakeListening()
-            scheduleRestart(2000L)
+            val delay = when (error) {
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 6000L
+                SpeechRecognizer.ERROR_NO_MATCH,
+                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 4000L
+                else -> 5000L
+            }
+            if (!isPaused) scheduleRestart(delay)
         }
 
         override fun onResults(results: Bundle?) {
             isListening = false
             val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             handleWakePhrase(matches?.firstOrNull())
-            scheduleRestart(1200L)
+            scheduleRestart(2500L)
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
@@ -183,7 +201,7 @@ class UltronWakeService : Service() {
     }
 
     private fun scheduleRestart(delayMs: Long) {
-        if (!isRunning) return
+        if (!isRunning || isPaused) return
         mainHandler.removeCallbacksAndMessages(null)
         mainHandler.postDelayed({
             if (isRunning) startWakeListening()
