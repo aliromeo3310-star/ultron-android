@@ -1,0 +1,387 @@
+package com.ultron.ai
+
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.BatteryManager
+import android.provider.AlarmClock
+import android.provider.Settings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+object UltronPrefs {
+    private const val PREF_NAME = "ultron_agent_prefs"
+    private const val KEY_API = "gemini_api_key"
+    private const val KEY_OFFLINE_ONLY = "offline_only"
+    private const val KEY_SOUL = "soul_mode"
+    private const val KEY_MEMORIES = "saved_memories"
+    private const val KEY_HISTORY = "chat_history"
+    private const val KEY_WAKE_ENABLED = "wake_enabled"
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+
+    fun getApiKey(ctx: Context): String = prefs(ctx).getString(KEY_API, "") ?: ""
+    fun setApiKey(ctx: Context, key: String) = prefs(ctx).edit().putString(KEY_API, key.trim()).apply()
+
+    fun isOfflineOnly(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_OFFLINE_ONLY, false)
+    fun setOfflineOnly(ctx: Context, value: Boolean) = prefs(ctx).edit().putBoolean(KEY_OFFLINE_ONLY, value).apply()
+
+    fun isWakeEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_WAKE_ENABLED, false)
+    fun setWakeEnabled(ctx: Context, value: Boolean) = prefs(ctx).edit().putBoolean(KEY_WAKE_ENABLED, value).apply()
+
+    fun getSoulMode(ctx: Context): SoulMode {
+        val name = prefs(ctx).getString(KEY_SOUL, SoulMode.BALANCE.name)
+        return SoulMode.values().firstOrNull { it.name == name } ?: SoulMode.BALANCE
+    }
+
+    fun setSoulMode(ctx: Context, mode: SoulMode) = prefs(ctx).edit().putString(KEY_SOUL, mode.name).apply()
+
+    fun loadMemories(ctx: Context): List<MemoryItem> {
+        val raw = prefs(ctx).getString(KEY_MEMORIES, "[]") ?: "[]"
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val obj = arr.getJSONObject(i)
+                MemoryItem(
+                    id = obj.optString("id"),
+                    title = obj.optString("title"),
+                    content = obj.optString("content"),
+                    savedAt = obj.optLong("savedAt")
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveMemories(ctx: Context, list: List<MemoryItem>) {
+        val arr = JSONArray()
+        list.takeLast(100).forEach { m ->
+            arr.put(JSONObject().apply {
+                put("id", m.id)
+                put("title", m.title)
+                put("content", m.content)
+                put("savedAt", m.savedAt)
+            })
+        }
+        prefs(ctx).edit().putString(KEY_MEMORIES, arr.toString()).apply()
+    }
+
+    fun loadMessages(ctx: Context): List<ChatMessage> {
+        val raw = prefs(ctx).getString(KEY_HISTORY, "[]") ?: "[]"
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val obj = arr.getJSONObject(i)
+                ChatMessage(
+                    id = obj.optString("id"),
+                    sender = obj.optString("sender"),
+                    text = obj.optString("text"),
+                    timestamp = obj.optLong("timestamp")
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveMessages(ctx: Context, list: List<ChatMessage>) {
+        val arr = JSONArray()
+        list.takeLast(120).forEach { msg ->
+            arr.put(JSONObject().apply {
+                put("id", msg.id)
+                put("sender", msg.sender)
+                put("text", msg.text)
+                put("timestamp", msg.timestamp)
+            })
+        }
+        prefs(ctx).edit().putString(KEY_HISTORY, arr.toString()).apply()
+    }
+}
+
+class UltronAgentEngine(private val context: Context) {
+
+    data class AgentReply(
+        val text: String,
+        val logLine: String,
+        val savedMemory: MemoryItem? = null
+    )
+
+    private var torchOn = false
+
+    fun isOnline(): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun processCommand(
+        rawInput: String,
+        soulMode: SoulMode,
+        memories: List<MemoryItem>
+    ): AgentReply {
+        val input = rawInput.trim()
+        val lower = input.lowercase(Locale.getDefault())
+
+        // 1. Memory save command (works offline)
+        if (lower.startsWith("remember ") || lower.startsWith("yaad rakho ") || lower.startsWith("save memory ")) {
+            val content = input
+                .removePrefix("remember ")
+                .removePrefix("Remember ")
+                .removePrefix("yaad rakho ")
+                .removePrefix("Yaad rakho ")
+                .removePrefix("save memory ")
+                .removePrefix("Save memory ")
+                .trim()
+            if (content.isNotEmpty()) {
+                val item = MemoryItem(
+                    id = System.currentTimeMillis().toString(),
+                    title = content.take(28),
+                    content = content,
+                    savedAt = System.currentTimeMillis()
+                )
+                return AgentReply("Got it. I saved that to your memory: $content", "[MEM] Stored offline", item)
+            }
+        }
+
+        // 2. Time & Date (offline)
+        if (lower.contains("time") || lower.contains("waqt") || lower.contains("baj")) {
+            val timeStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
+            return AgentReply("The current time is $timeStr.", "[OFFLINE] Clock readout")
+        }
+        if (lower.contains("date") || lower.contains("tarikh") || lower.contains("today")) {
+            val dateStr = SimpleDateFormat("EEEE, dd MMMM yyyy", Locale.getDefault()).format(Date())
+            return AgentReply("Today is $dateStr.", "[OFFLINE] Calendar readout")
+        }
+
+        // 3. Battery (offline)
+        if (lower.contains("battery") || lower.contains("charge")) {
+            val bm = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val level = bm?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = bm?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+            val pct = if (level >= 0 && scale > 0) (level * 100) / scale else -1
+            return AgentReply(
+                if (pct >= 0) "Battery level is $pct percent." else "I could not read battery level.",
+                "[SYS] Battery status queried"
+            )
+        }
+
+        // 4. Flashlight / Torch (offline)
+        if (lower.contains("flashlight") || lower.contains("torch") || lower.contains("light")) {
+            val turnOff = lower.contains("off") || lower.contains("band")
+            val turnOn = lower.contains("on") || lower.contains("jalao") || lower.contains("kholo")
+            if (turnOn || turnOff) {
+                return try {
+                    val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+                    val camId = cm.cameraIdList.firstOrNull()
+                    if (camId != null) {
+                        torchOn = turnOn
+                        cm.setTorchMode(camId, torchOn)
+                        AgentReply(
+                            if (torchOn) "Flashlight turned on." else "Flashlight turned off.",
+                            "[HW] Torch=${if (torchOn) "ON" else "OFF"}"
+                        )
+                    } else {
+                        AgentReply("No flashlight hardware found.", "[ERR] Torch unavailable")
+                    }
+                } catch (_: Exception) {
+                    AgentReply("Could not toggle flashlight. Check camera permission.", "[ERR] Torch denied")
+                }
+            }
+        }
+
+        // 5. Volume controls (offline)
+        if (lower.contains("volume")) {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            return when {
+                lower.contains("up") || lower.contains("badhao") -> {
+                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                    AgentReply("Volume increased.", "[SYS] Volume +")
+                }
+                lower.contains("down") || lower.contains("kam") -> {
+                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                    AgentReply("Volume decreased.", "[SYS] Volume -")
+                }
+                lower.contains("mute") || lower.contains("silent") -> {
+                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI)
+                    AgentReply("Media volume muted.", "[SYS] Volume MUTE")
+                }
+                else -> AgentReply("Say volume up, volume down, or mute volume.", "[SYS] Volume hint")
+            }
+        }
+
+        // 6. Settings shortcuts (offline)
+        if (lower.contains("wifi") || lower.contains("wi-fi")) {
+            openIntent(Intent(Settings.ACTION_WIFI_SETTINGS))
+            return AgentReply("Opening Wi-Fi settings.", "[INTENT] WIFI_SETTINGS")
+        }
+        if (lower.contains("bluetooth")) {
+            openIntent(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            return AgentReply("Opening Bluetooth settings.", "[INTENT] BLUETOOTH_SETTINGS")
+        }
+        if (lower.contains("open settings") || lower == "settings") {
+            openIntent(Intent(Settings.ACTION_SETTINGS))
+            return AgentReply("Opening Android settings.", "[INTENT] SETTINGS")
+        }
+
+        // 7. Call / Dialer (offline)
+        if (lower.startsWith("call ") || lower.startsWith("dial ")) {
+            val digits = input.replace(Regex("[^0-9+]"), "")
+            val intent = if (digits.isNotEmpty()) {
+                Intent(Intent.ACTION_DIAL, Uri.parse("tel:$digits"))
+            } else {
+                Intent(Intent.ACTION_DIAL)
+            }
+            openIntent(intent)
+            return AgentReply("Opening the phone dialer.", "[INTENT] DIAL $digits")
+        }
+
+        // 8. Alarm (offline)
+        if (lower.contains("alarm")) {
+            openIntent(Intent(AlarmClock.ACTION_SHOW_ALARMS))
+            return AgentReply("Opening alarms.", "[INTENT] SHOW_ALARMS")
+        }
+
+        // 9. Open installed apps by name (offline)
+        if (lower.startsWith("open ") || lower.endsWith(" kholo")) {
+            val appName = lower
+                .removePrefix("open ")
+                .removeSuffix(" kholo")
+                .trim()
+            if (appName.isNotEmpty() && launchAppByName(appName)) {
+                return AgentReply("Opening $appName.", "[EXEC] Launched $appName")
+            }
+        }
+
+        // 10. Recall memories (offline)
+        if (lower.contains("memory") || lower.contains("what do you remember") || lower.contains("yaad hai")) {
+            if (memories.isEmpty()) {
+                return AgentReply("Your memory vault is empty. Say remember followed by a note.", "[MEM] 0 items")
+            }
+            val summary = memories.takeLast(3).joinToString(". ") { it.content }
+            return AgentReply("Here is what I remember: $summary", "[MEM] Recalled ${memories.size} items")
+        }
+
+        // 11. Search web if online
+        if (lower.startsWith("search ") || lower.startsWith("google ")) {
+            val query = input.substringAfter(" ").trim()
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=${Uri.encode(query)}"))
+            openIntent(intent)
+            return AgentReply("Searching Google for $query.", "[WEB] Search opened")
+        }
+
+        // 12. Online AI via Gemini REST API (when enabled + key saved + internet available)
+        val offlineOnly = UltronPrefs.isOfflineOnly(context)
+        val apiKey = UltronPrefs.getApiKey(context)
+        if (!offlineOnly && apiKey.isNotEmpty() && isOnline()) {
+            val onlineReply = askGeminiOnline(apiKey, input, soulMode, memories)
+            if (onlineReply != null) {
+                return AgentReply(onlineReply, "[ONLINE] Gemini response OK")
+            }
+        }
+
+        // 13. Offline smart fallback
+        val modeNote = when {
+            offlineOnly -> "Offline mode is active."
+            !isOnline() -> "You are currently offline."
+            apiKey.isEmpty() -> "Add a Gemini API key in Settings for full online AI answers."
+            else -> "Online AI could not be reached, using offline mode."
+        }
+        return AgentReply(
+            "I heard: $input. I can open apps, check time or battery, toggle flashlight, control volume, dial numbers, or save memories. $modeNote",
+            "[OFFLINE] Fallback reply"
+        )
+    }
+
+    private fun openIntent(intent: Intent) {
+        try {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun launchAppByName(target: String): Boolean {
+        val pm = context.packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val apps = pm.queryIntentActivities(mainIntent, 0)
+        val match = apps.firstOrNull { info ->
+            val label = info.loadLabel(pm).toString().lowercase(Locale.getDefault())
+            label == target || label.contains(target) || info.activityInfo.packageName.lowercase(Locale.getDefault()).contains(target)
+        }
+        return if (match != null) {
+            val launch = pm.getLaunchIntentForPackage(match.activityInfo.packageName)
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(launch)
+                true
+            } else false
+        } else false
+    }
+
+    private suspend fun askGeminiOnline(
+        apiKey: String,
+        prompt: String,
+        soulMode: SoulMode,
+        memories: List<MemoryItem>
+    ): String? = withContext(Dispatchers.IO) {
+        try {
+            val memContext = if (memories.isEmpty()) "" else
+                "\nUser memories:\n" + memories.takeLast(5).joinToString("\n") { "- ${it.content}" }
+            val systemText =
+                "You are ULTRON, a concise personal voice assistant in ${soulMode.label} mode. Reply briefly in 1-3 natural sentences suitable for speaking aloud. Match the user's language (English, Urdu, or Roman Urdu).$memContext"
+
+            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=$apiKey")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("Content-Type", "application/json")
+                connectTimeout = 10000
+                readTimeout = 15000
+                doOutput = true
+            }
+            val body = JSONObject().apply {
+                put("contents", JSONArray().put(
+                    JSONObject().put("parts", JSONArray().put(
+                        JSONObject().put("text", "$systemText\n\nUser: $prompt")
+                    ))
+                ))
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
+            if (conn.responseCode !in 200..299) return@withContext null
+            val responseText = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+            val json = JSONObject(responseText)
+            json.optJSONArray("candidates")
+                ?.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts")
+                ?.optJSONObject(0)
+                ?.optString("text")
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
