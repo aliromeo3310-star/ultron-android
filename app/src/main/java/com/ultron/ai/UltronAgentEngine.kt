@@ -369,7 +369,7 @@ class UltronAgentEngine(private val context: Context) {
         soulMode: SoulMode,
         memories: List<MemoryItem>
         ): Pair<String?, String> = withContext(Dispatchers.IO) {
-        val models = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")
+        val models = listOf("gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
         var lastError = "No response"
         for (model in models) {
         try {
