@@ -5,11 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Ultron Simli Hologram</title>
   <style>
-    :root { --accent: #00f0ff; --glow: rgba(0, 240, 255, 0.55); }
+    :root {
+      --accent: #00f0ff;
+      --glow: rgba(0, 240, 255, 0.55);
+      --hue: 142deg;
+      --sat: 3.4;
+    }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
       width: 100%; height: 100%;
-      background: #020b0e;
+      background: #000408;
       overflow: hidden;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
@@ -19,87 +24,122 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      background: radial-gradient(circle at 50% 45%, rgba(0,240,255,0.14) 0%, #020b0e 70%);
+      background: radial-gradient(circle at 50% 44%, rgba(0, 240, 255, 0.2) 0%, #000810 62%, #000000 100%);
+      overflow: hidden;
+    }
+    .holo-mask {
+      position: relative;
+      width: 100%; height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      -webkit-mask-image: radial-gradient(ellipse 68% 76% at 50% 46%, #000 54%, rgba(0,0,0,0.45) 78%, transparent 100%);
+      mask-image: radial-gradient(ellipse 68% 76% at 50% 46%, #000 54%, rgba(0,0,0,0.45) 78%, transparent 100%);
     }
     video {
       width: 100%; height: 100%;
       object-fit: cover;
+      object-position: 50% 28%;
       opacity: 0;
-      transition: opacity 0.4s ease;
-      filter: contrast(1.06) saturate(0.9) hue-rotate(8deg) drop-shadow(0 0 12px var(--glow));
+      transition: opacity 0.45s ease, filter 0.35s ease;
+      filter: grayscale(100%) brightness(1.04) contrast(1.42) sepia(100%) hue-rotate(var(--hue)) saturate(var(--sat)) drop-shadow(0 0 14px var(--glow));
+      mix-blend-mode: screen;
     }
-    video.ready { opacity: 0.94; }
+    video.ready { opacity: 0.96; }
     .scanlines {
       position: absolute;
       inset: 0;
       pointer-events: none;
       background: repeating-linear-gradient(
         to bottom,
-        rgba(0, 240, 255, 0.05) 0px,
-        rgba(0, 240, 255, 0.05) 1px,
+        rgba(0, 240, 255, 0.08) 0px,
+        rgba(0, 240, 255, 0.08) 1px,
         transparent 1px,
-        transparent 4px
+        transparent 3px
       );
       mix-blend-mode: screen;
+      opacity: 0.85;
     }
-    .ring {
+    .sweep {
       position: absolute;
-      inset: 6px;
-      border-radius: 16px;
-      border: 1.5px solid var(--accent);
-      box-shadow: inset 0 0 18px var(--glow), 0 0 18px var(--glow);
+      left: 0; right: 0;
+      height: 36px;
+      background: linear-gradient(to bottom, transparent, var(--glow), transparent);
+      opacity: 0.28;
       pointer-events: none;
-      opacity: 0.65;
-      transition: border-color 0.3s ease, box-shadow 0.3s ease;
+      animation: sweepAnim 3.2s linear infinite;
+      mix-blend-mode: screen;
     }
-    .badge {
+    @keyframes sweepAnim {
+      0%   { transform: translateY(-130px); }
+      100% { transform: translateY(250px); }
+    }
+    .hud-ring {
       position: absolute;
-      bottom: 8px;
+      width: 196px; height: 196px;
+      border-radius: 50%;
+      border: 1.5px solid var(--accent);
+      box-shadow: 0 0 22px var(--glow), inset 0 0 18px var(--glow);
+      opacity: 0.45;
+      pointer-events: none;
+      transition: border-color 0.3s ease, box-shadow 0.3s ease, opacity 0.25s ease;
+    }
+    .hud-ring-spin {
+      position: absolute;
+      width: 212px; height: 212px;
+      border-radius: 50%;
+      border: 1px dashed var(--accent);
+      opacity: 0.38;
+      pointer-events: none;
+      animation: spinSlow 14s linear infinite;
+    }
+    @keyframes spinSlow {
+      from { transform: rotate(0deg); }
+      to   { transform: rotate(360deg); }
+    }
+    .emitter-glow {
+      position: absolute;
+      bottom: -8px;
       left: 50%;
       transform: translateX(-50%);
-      padding: 3px 10px;
-      border-radius: 999px;
-      background: rgba(2, 11, 14, 0.86);
-      border: 1px solid var(--accent);
-      color: var(--accent);
-      font-size: 9px;
-      font-weight: 700;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      white-space: nowrap;
-      max-width: 92%;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      width: 150px;
+      height: 28px;
+      background: radial-gradient(ellipse at center, var(--glow) 0%, transparent 72%);
+      pointer-events: none;
+      opacity: 0.85;
     }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <video id="video" autoplay playsinline muted></video>
+    <div class="holo-mask">
+      <video id="video" autoplay playsinline muted></video>
+    </div>
     <audio id="audio" autoplay></audio>
     <div class="scanlines"></div>
-    <div class="ring" id="ring"></div>
-    <div class="badge" id="badge">SIMLI INIT...</div>
+    <div class="sweep"></div>
+    <div class="hud-ring" id="ring"></div>
+    <div class="hud-ring-spin"></div>
+    <div class="emitter-glow"></div>
   </div>
   <script>
     const SIMLI_API = "https://api.simli.ai";
     const SIMLI_WS = "wss://api.simli.ai";
     const DEFAULT_FACE = "14c60d62-6ebf-424d-b626-1f4f91c33b04";
-    const EMOTION_COLORS = {
-      CARING: ["#00f0ff", "rgba(0,240,255,0.55)"],
-      HAPPY:  ["#4adeff", "rgba(74,222,255,0.55)"],
-      SAD:    ["#60a5fa", "rgba(96,165,250,0.55)"],
-      ANGRY:  ["#fb7185", "rgba(251,113,133,0.6)"]
+    const EMOTION_STYLES = {
+      CARING: ["#00f0ff", "rgba(0,240,255,0.58)",   "142deg", "3.4"],
+      HAPPY:  ["#10f5a0", "rgba(16,245,160,0.58)",  "112deg", "3.2"],
+      SAD:    ["#60a5fa", "rgba(96,165,250,0.58)",  "175deg", "3.2"],
+      ANGRY:  ["#fb7185", "rgba(251,113,133,0.62)", "310deg", "3.6"]
     };
 
     const videoEl = document.getElementById("video");
     const audioEl = document.getElementById("audio");
-    const badgeEl = document.getElementById("badge");
+    const ringEl = document.getElementById("ring");
     let session = null;
     let readyForAudio = false;
 
     function report(msg) {
-      badgeEl.textContent = msg;
       try {
         if (window.UltronBridge && window.UltronBridge.reportStatus) {
           window.UltronBridge.reportStatus(msg);
@@ -109,14 +149,17 @@
 
     window.setUltronEmotion = function (emotion) {
       const key = (emotion || "CARING").toUpperCase();
-      const pair = EMOTION_COLORS[key] || EMOTION_COLORS.CARING;
-      document.documentElement.style.setProperty("--accent", pair[0]);
-      document.documentElement.style.setProperty("--glow", pair[1]);
+      const s = EMOTION_STYLES[key] || EMOTION_STYLES.CARING;
+      document.documentElement.style.setProperty("--accent", s[0]);
+      document.documentElement.style.setProperty("--glow", s[1]);
+      document.documentElement.style.setProperty("--hue", s[2]);
+      document.documentElement.style.setProperty("--sat", s[3]);
     };
 
     window.setUltronState = function (st) {
-      const ring = document.getElementById("ring");
-      if (ring) ring.style.opacity = st === "SPEAKING" ? "0.95" : "0.55";
+      if (ringEl) {
+        ringEl.style.opacity = st === "SPEAKING" ? "0.88" : "0.42";
+      }
     };
 
     function closeSession() {
@@ -171,9 +214,7 @@
           fetch(SIMLI_API + "/compose/ice", { headers })
         ]);
         if (!tokenRes.ok) {
-          const errTxt = await tokenRes.text();
           report("ERR TOKEN " + tokenRes.status);
-          console.error(errTxt);
           return;
         }
         const tokenData = await tokenRes.json();
@@ -190,12 +231,12 @@
           target.srcObject = evt.streams[0];
           if (evt.track.kind === "video") {
             videoEl.classList.add("ready");
-            report("SIMLI LIVE");
+            report("HOLOGRAM LIVE");
           }
         });
         pc.addEventListener("connectionstatechange", () => {
           if (pc.connectionState === "failed") {
-            report("SIMLI RTC FAILED");
+            report("RTC FAILED");
             closeSession();
           }
         });
@@ -211,21 +252,19 @@
           if (data.startsWith("{")) {
             try {
               const msg = JSON.parse(data);
-              if (msg.type === "answer") {
-                await pc.setRemoteDescription(msg);
-              }
-            } catch (e) {
+              if (msg.type === "answer") await pc.setRemoteDescription(msg);
+            } catch (_) {
               report("ERR SDP");
             }
           } else if (data === "START") {
             readyForAudio = true;
-            report("SIMLI READY");
+            report("HOLOGRAM READY");
           } else if (data === "SPEAK") {
-            report("SIMLI SPEAKING");
+            report("SPEAKING");
           } else if (data === "SILENT") {
-            report("SIMLI LIVE");
+            report("HOLOGRAM LIVE");
           } else if (data === "STOP") {
-            report("SIMLI ENDED");
+            report("ENDED");
             closeSession();
           } else if (/^(ERROR|RATE LIMIT|STOP REASON)/.test(data)) {
             report("ERR: " + data.slice(0, 28));
