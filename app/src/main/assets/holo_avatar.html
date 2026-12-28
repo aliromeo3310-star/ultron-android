@@ -72,7 +72,16 @@
           tintCtx.fillStyle = `rgb(${r},${g},${b})`;
           tintCtx.fillRect(0, 0, w, h);
           tintCtx.globalCompositeOperation = 'source-over';
-        }
+        } // mask
+        tintCtx.globalCompositeOperation = 'destination-in';
+        const mask = tintCtx.createRadialGradient(w * 0.5, h * 0.5, 0, w * 0.5, h * 0.5, w * 0.5);
+        mask.addColorStop(0, 'rgba(0,0,0,1)');
+        mask.addColorStop(0.58, 'rgba(0,0,0,1)');
+        mask.addColorStop(0.96, 'rgba(0,0,0,0)');
+        mask.addColorStop(1, 'rgba(0,0,0,0)');
+        tintCtx.fillStyle = mask;
+        tintCtx.fillRect(0, 0, w, h);
+        tintCtx.globalCompositeOperation = 'source-over';
       }
 
       srcImg.onload = function () {
@@ -285,7 +294,10 @@
           scanGrad.addColorStop(0.5, `rgba(${cr},${cg},${cb},${0.22 + speakPulse * 0.14})`);
           scanGrad.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
           ctx.fillStyle = scanGrad;
-          ctx.fillRect(dx, scanY - 18, drawSize, 36);
+          // ctx.fillRect(dx, scanY - 18, drawSize, 36);
+          ctx.beginPath();
+          ctx.ellipse(cx + offX, scanY, drawSize * 0.42, 16, 0, 0, Math.PI * 2);
+          ctx.fill();
         }
 
         // 5. Floating Neural Particles
