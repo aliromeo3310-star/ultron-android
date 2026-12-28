@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Ultron Pro Hologram</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #000306;
+      overflow: hidden;
+    }
+    canvas#holoCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="holoCanvas"></canvas>
+  <img id="holoSrc" src="11005.jpg" alt="" style="display:none;" />
+  <script>
+    (function () {
+      const MOODS = {
+        CARING: [0, 240, 255],
+        HAPPY:  [16, 245, 160],
+        SAD:    [96, 165, 250],
+        ANGRY:  [251, 113, 133]
+      };
+      const state = {
+        aiState: 'IDLE',
+        mood: 'CARING',
+        tiltX: 0, tiltY: 0,
+        targetTiltX: 0, targetTiltY: 0,
+        dragging: false, lastX: 0, lastY: 0,
+        colorRgb: [0, 240, 255]
+      };
+
+      const canvas = document.getElementById('holoCanvas');
+      const ctx = canvas.getContext('2d');
+      const srcImg = document.getElementById('holoSrc');
+      const tintCanvas = document.createElement('canvas');
+      const tintCtx = tintCanvas.getContext('2d');
+      let imgReady = false;
+      let lastTintMood = '';
+
+      function report(msg) {
+        try {
+          if (window.UltronBridge && window.UltronBridge.reportStatus) {
+            window.UltronBridge.reportStatus(msg);
+          }
+        } catch (_) {}
+      }
+
+      function rebuildTintBuffer(moodKey) {
+        if (!imgReady || moodKey === lastTintMood) return;
+        lastTintMood = moodKey;
+        const w = 512, h = 512;
+        tintCanvas.width = w;
+        tintCanvas.height = h;
+        tintCtx.clearRect(0, 0, w, h);
+        tintCtx.drawImage(srcImg, 0, 0, w, h);
+        if (moodKey !== 'CARING' && MOODS[moodKey]) {
+          const [r, g, b] = MOODS[moodKey];
+          tintCtx.globalCompositeOperation = 'source-atop';
+          tintCtx.fillStyle = `rgba(${r},${g},${b},0.65)`;
+          tintCtx.fillRect(0, 0, w, h);
+          tintCtx.globalCompositeOperation = 'color';
+          tintCtx.fillStyle = `rgb(${r},${g},${b})`;
+          tintCtx.fillRect(0, 0, w, h);
+          tintCtx.globalCompositeOperation = 'source-over';
+        }
+      }
+
+      srcImg.onload = function () {
+        imgReady = true;
+        rebuildTintBuffer(state.mood);
+        report('HOLOGRAM LIVE');
+      };
+      srcImg.onerror = function () {
+        report('IMG ERR');
+      };
+      if (srcImg.complete && srcImg.naturalWidth > 0) {
+        imgReady = true;
+        rebuildTintBuffer(state.mood);
+        report('HOLOGRAM LIVE');
+      }
+
+      window.setUltronState = function (s) {
+        if (!s) return;
+        state.aiState = String(s).toUpperCase();
+      };
+      window.setUltronEmotion = function (e) {
+        const key = String(e || 'CARING').toUpperCase();
+        state.mood = MOODS[key] ? key : 'CARING';
+        rebuildTintBuffer(state.mood);
+      };
+
+      const particles = Array.from({ length: 68 }, () => ({
+        angle: Math.random() * Math.PI * 2,
+        rad: 0.24 + Math.random() * 0.42,
+        yOff: (Math.random() - 0.5) * 1.1,
+        speed: (0.15 + Math.random() * 0.35) * (Math.random() > 0.5 ? 1 : -1),
+        size: 1 + Math.random() * 2.0,
+        phase: Math.random() * Math.PI * 2
+      }));
+
+      canvas.addEventListener('pointerdown', (e) => {
+        state.dragging = true;
+        state.lastX = e.clientX;
+        state.lastY = e.clientY;
+      });
+      window.addEventListener('pointermove', (e) => {
+        if (!state.dragging) return;
+        const dx = e.clientX - state.lastX;
+        const dy = e.clientY - state.lastY;
+        state.lastX = e.clientX;
+        state.lastY = e.clientY;
+        state.targetTiltX = Math.max(-0.55, Math.min(0.55, state.targetTiltX + dx * 0.008));
+        state.targetTiltY = Math.max(-0.3, Math.min(0.3, state.targetTiltY + dy * 0.006));
+      });
+      window.addEventListener('pointerup', () => { state.dragging = false; });
+
+      function resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const w = Math.max(1, window.innerWidth);
+        const h = Math.max(1, window.innerHeight);
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      window.addEventListener('resize', resize);
+      resize();
+
+      const startTime = performance.now();
+      function frame(now) {
+        requestAnimationFrame(frame);
+        const t = (now - startTime) * 0.001;
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        if (w < 2 || h < 2) return;
+
+        const target = MOODS[state.mood] || MOODS.CARING;
+        for (let i = 0; i < 3; i++) {
+          state.colorRgb[i] += (target[i] - state.colorRgb[i]) * 0.08;
+        }
+        const cr = Math.round(state.colorRgb[0]);
+        const cg = Math.round(state.colorRgb[1]);
+        const cb = Math.round(state.colorRgb[2]);
+
+        if (!state.dragging) {
+          state.targetTiltX *= 0.96;
+          state.targetTiltY *= 0.96;
+        }
+        state.tiltX += (state.targetTiltX - state.tiltX) * 0.1;
+        state.tiltY += (state.targetTiltY - state.tiltY) * 0.1;
+
+        const isSpeaking = state.aiState === 'SPEAKING';
+        const isThinking = state.aiState === 'THINKING';
+        const speakPulse = isSpeaking
+          ? (Math.abs(Math.sin(t * 7.8)) * 0.6 + Math.abs(Math.sin(t * 13.4)) * 0.4)
+          : 0.0;
+
+        ctx.clearRect(0, 0, w, h);
+
+        // Background radial glow
+        const bg = ctx.createRadialGradient(w * 0.5, h * 0.42, 10, w * 0.5, h * 0.42, Math.max(w, h) * 0.7);
+        bg.addColorStop(0, `rgba(${cr},${cg},${cb},0.16)`);
+        bg.addColorStop(0.6, '#00050a');
+        bg.addColorStop(1, '#000000');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, w, h);
+
+        const cx = w * 0.5;
+        const baseScale = Math.min(w * 0.84, h * 0.78);
+        const cy = h * 0.42 + Math.sin(t * 1.45) * 5;
+        const padY = Math.min(h - 18, cy + baseScale * 0.56);
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+
+        // 1. Upward Volumetric Projector Beam
+        const beamGrad = ctx.createLinearGradient(cx, padY, cx, cy - baseScale * 0.35);
+        beamGrad.addColorStop(0, `rgba(${cr},${cg},${cb},${0.28 + speakPulse * 0.16})`);
+        beamGrad.addColorStop(0.55, `rgba(${cr},${cg},${cb},0.06)`);
+        beamGrad.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
+        ctx.beginPath();
+        ctx.moveTo(cx - baseScale * 0.15, padY);
+        ctx.lineTo(cx + baseScale * 0.15, padY);
+        ctx.lineTo(cx + baseScale * 0.5, cy - baseScale * 0.25);
+        ctx.lineTo(cx - baseScale * 0.5, cy - baseScale * 0.25);
+        ctx.closePath();
+        ctx.fillStyle = beamGrad;
+        ctx.fill();
+
+        // 2. Projector Base Pad
+        for (let i = 0; i < 3; i++) {
+          const rx = baseScale * (0.15 + i * 0.085);
+          const ry = rx * 0.24;
+          ctx.beginPath();
+          ctx.ellipse(cx, padY, rx, ry, 0, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(${cr},${cg},${cb},${(0.78 - i * 0.22) * (0.78 + speakPulse * 0.28)})`;
+          ctx.lineWidth = i === 0 ? 1.8 : 1;
+          ctx.stroke();
+        }
+        const padGlow = ctx.createRadialGradient(cx, padY, 2, cx, padY, baseScale * 0.2);
+        padGlow.addColorStop(0, `rgba(${cr},${cg},${cb},0.78)`);
+        padGlow.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
+        ctx.fillStyle = padGlow;
+        ctx.beginPath();
+        ctx.ellipse(cx, padY, baseScale * 0.2, baseScale * 0.055, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 3. Orbiting JARVIS HUD Rings
+        const spin = isThinking ? 1.8 : (isSpeaking ? 1.15 : 0.45);
+        ctx.save();
+        ctx.translate(cx, cy);
+        const orbits = [
+          { r: baseScale * 0.52, tilt: 0.42, rot: t * 0.32 * spin, alpha: 0.44, dash: [7, 5] },
+          { r: baseScale * 0.6,  tilt: -0.38, rot: -t * 0.25 * spin, alpha: 0.3, dash: [2, 7] },
+          { r: baseScale * 0.45, tilt: 0.14, rot: t * 0.18 * spin, alpha: 0.32, dash: [] }
+        ];
+        for (const o of orbits) {
+          ctx.save();
+          ctx.rotate(o.tilt + state.tiltX * 0.25);
+          ctx.scale(1, 0.38 + Math.abs(Math.sin(t * 0.3 + o.tilt)) * 0.08);
+          ctx.beginPath();
+          ctx.setLineDash(o.dash);
+          ctx.arc(0, 0, o.r, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(${cr},${cg},${cb},${o.alpha + speakPulse * 0.2})`;
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.arc(Math.cos(o.rot) * o.r, Math.sin(o.rot) * o.r, 2.8, 0, Math.PI * 2);
+          ctx.fillStyle = `rgb(${cr},${cg},${cb})`;
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.restore();
+
+        // 4. Exact Hologram Character with Flowing Energy Wave
+        if (imgReady) {
+          const drawSize = baseScale * (1.02 + speakPulse * 0.024 + Math.sin(t * 1.45) * 0.012);
+          const offX = state.tiltX * 20 + Math.sin(t * (isSpeaking ? 1.7 : 0.7)) * (isSpeaking ? 4.5 : 2.2);
+          const offY = state.tiltY * 12;
+          const dx = cx - drawSize * 0.5 + offX;
+          const dy = cy - drawSize * 0.5 + offY;
+
+          const slices = 40;
+          const sh = tintCanvas.height / slices;
+          const dh = drawSize / slices;
+          ctx.globalAlpha = Math.min(1, 0.94 + Math.sin(t * 21.0) * 0.03 + (isSpeaking ? speakPulse * 0.08 : 0));
+
+          for (let i = 0; i < slices; i++) {
+            const frac = i / slices;
+            const distFromFace = Math.abs(frac - 0.44);
+            const waveAmp = (0.35 + distFromFace * 3.4) * (isSpeaking ? 1.45 : 0.9);
+            const waveX = Math.sin(t * 3.4 + frac * 11.0) * waveAmp;
+            ctx.drawImage(
+              tintCanvas,
+              0, i * sh, tintCanvas.width, sh + 0.5,
+              dx + waveX, dy + i * dh, drawSize, dh + 0.6
+            );
+          }
+
+          if (speakPulse > 0.05) {
+            const voiceY = cy + drawSize * 0.08 + offY;
+            const vGlow = ctx.createRadialGradient(cx + offX, voiceY, 3, cx + offX, voiceY, drawSize * (0.14 + speakPulse * 0.08));
+            vGlow.addColorStop(0, `rgba(${cr},${cg},${cb},${0.34 * speakPulse})`);
+            vGlow.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
+            ctx.fillStyle = vGlow;
+            ctx.beginPath();
+            ctx.arc(cx + offX, voiceY, drawSize * 0.22, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Animated horizontal scan beam
+          const scanY = dy + ((t * 0.28) % 1) * drawSize;
+          const scanGrad = ctx.createLinearGradient(0, scanY - 18, 0, scanY + 18);
+          scanGrad.addColorStop(0, `rgba(${cr},${cg},${cb},0)`);
+          scanGrad.addColorStop(0.5, `rgba(${cr},${cg},${cb},${0.22 + speakPulse * 0.14})`);
+          scanGrad.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
+          ctx.fillStyle = scanGrad;
+          ctx.fillRect(dx, scanY - 18, drawSize, 36);
+        }
+
+        // 5. Floating Neural Particles
+        for (const p of particles) {
+          p.angle += p.speed * 0.012 * (isThinking ? 2.2 : 1);
+          const px = cx + Math.cos(p.angle) * baseScale * p.rad + state.tiltX * 14;
+          const py = cy + p.yOff * baseScale * 0.5 + Math.sin(t * 1.6 + p.phase) * 7;
+          ctx.fillStyle = `rgba(${cr},${cg},${cb},${0.24 + 0.52 * (Math.sin(t * 2.4 + p.phase) * 0.5 + 0.5)})`;
+          ctx.beginPath();
+          ctx.arc(px, py, p.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 6. Subtle CRT Scanlines
+        ctx.fillStyle = `rgba(${cr},${cg},${cb},0.035)`;
+        for (let y = 0; y < h; y += 4) {
+          ctx.fillRect(0, y, w, 1);
+        }
+        ctx.restore();
+      }
+      requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>
