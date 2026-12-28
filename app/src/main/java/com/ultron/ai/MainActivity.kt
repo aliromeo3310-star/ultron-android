@@ -806,6 +806,7 @@ private fun SettingsScreen(
                 Text("Save API Key")
             }
         }
+        item { val simliCtx = androidx.compose.ui.platform.LocalContext.current; var simliKeyDraft by remember { mutableStateOf(UltronPrefs.getSimliApiKey(simliCtx)) }; var simliFaceIdDraft by remember { mutableStateOf(UltronPrefs.getSimliFaceId(simliCtx)) }; OutlinedTextField(value = simliKeyDraft, onValueChange = { simliKeyDraft = it; UltronPrefs.setSimliApiKey(simliCtx, it) }, label = { Text("Simli API Key (Live Hologram)") }, modifier = Modifier.fillMaxWidth(), singleLine = true); Spacer(modifier = Modifier.height(6.dp)); OutlinedTextField(value = simliFaceIdDraft, onValueChange = { simliFaceIdDraft = it; UltronPrefs.setSimliFaceId(simliCtx, it) }, label = { Text("Simli Face ID (Optional)") }, placeholder = { Text("14c60d62-6ebf-424d-b626-1f4f91c33b04") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
         item {
             Button(onClick = onRequestPermissions, modifier = Modifier.fillMaxWidth()) {
                 Text("Grant Mic / Camera / Notification Permissions")
