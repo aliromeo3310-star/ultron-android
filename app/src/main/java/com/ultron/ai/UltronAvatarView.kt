@@ -62,9 +62,13 @@ fun UltronAvatarView(
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
     var webStatus by remember { mutableStateOf("STARTING 3D...") }
 
-    val htmlAsset = remember {
+    val simliKey = remember(context) { UltronPrefs.getSimliApiKey(context) }
+    val simliFaceId = remember(context) { UltronPrefs.getSimliFaceId(context) }
+    val useSimli = simliKey.isNotBlank()
+    
+    val htmlAsset = remember(useSimli) {
         try {
-            context.assets.open("vrm_avatar.html").bufferedReader().use { it.readText() }
+            context.assets.open(if (useSimli) "simli_avatar.html" else "vrm_avatar.html").bufferedReader().use { it.readText() }
         } catch (e: Exception) {
             webStatus = "ASSET ERR: ${e.message ?: "missing"}"
             "<html><body style='background:#020b0e;color:#00f0ff;font-family:monospace;text-align:center;padding-top:80px;'>Avatar asset missing</body></html>"
@@ -93,6 +97,7 @@ fun UltronAvatarView(
 
     DisposableEffect(Unit) {
         onDispose {
+            if (useSimli) webViewRef.value?.evaluateJavascript("window.stopSimliSession?.();", null)
             webViewRef.value?.destroy()
             webViewRef.value = null
         }
@@ -153,7 +158,8 @@ fun UltronAvatarView(
                         }
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, url: String?) {
-                                super.onPageFinished(view, url)
+                                super.onPageFinished(view, url))
+                                if (useSimli) view?.evaluateJavascript("window.startSimliSession(${org.json.JSONObject.quote(simliKey)}, ${org.json.JSONObject.quote(simliFaceId)});", null)
                                 view?.evaluateJavascript("if (window.setUltronState) window.setUltronState('$stateStr');", null)
                                 view?.evaluateJavascript("if (window.setUltronEmotion) window.setUltronEmotion('$emotionStr');", null)
                             }
