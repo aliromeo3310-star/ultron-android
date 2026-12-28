@@ -81,10 +81,8 @@ fun UltronAvatarView(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(238.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(Color(0xFF000306))
-                .border(1.2.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(22.dp)),
+                .height(290.dp)
+                .background(Color(0xFF000306)),
             contentAlignment = Alignment.Center
         ) {
             AndroidView(
