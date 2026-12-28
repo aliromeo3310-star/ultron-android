@@ -12,24 +12,19 @@ import android.speech.tts.UtteranceProgressListener
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -40,7 +35,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.random.Random
 
 class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
@@ -60,10 +54,9 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         setContent {
             val scope = rememberCoroutineScope()
             var orbState by remember { mutableStateOf(UltronOrbView.State.STANDBY) }; var currentEmotion by remember { mutableStateOf(SoulEmotion.CARING) }; var showAvatar by remember { mutableStateOf(true) }
-            var transcript by remember { mutableStateOf(if (initialPrompt.isNotBlank()) initialPrompt else "awaiting_voice_stream...") }
-            var replyText by remember { mutableStateOf("ROOT ACCESS GRANTED // SPEAK COMMAND") }
+            var transcript by remember { mutableStateOf(if (initialPrompt.isNotBlank()) initialPrompt else "Tap MIC or speak a command...") }
+            var replyText by remember { mutableStateOf("Ready to assist you") }
             var micLevel by remember { mutableFloatStateOf(0.15f) }
-            var cursorOn by remember { mutableStateOf(true) }
             var isUnlocked by remember {
                 mutableStateOf(true)
             }
@@ -74,9 +67,9 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val offlineOnly = UltronPrefs.isOfflineOnly(this@HackerPopupActivity)
                 val hasKey = UltronPrefs.getApiKey(this@HackerPopupActivity).isNotBlank()
                 when {
-                    offlineOnly || !agent.isOnline() -> "OFFLINE // LOCAL CORE"
-                    hasKey -> "ONLINE // GEMINI AI"
-                    else -> "ONLINE // WEB ENGINE"
+                    offlineOnly || !agent.isOnline() -> "HOLOGRAM AI // OFFLINE"
+                    hasKey -> "HOLOGRAM AI // GEMINI"
+                    else -> "HOLOGRAM AI // ONLINE"
                 }
             }
 
@@ -87,17 +80,10 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
             val logs = remember {
                 mutableStateListOf(
-                    stamp("[BOOT] ULTRON@ROOT NEURAL HUD v2.0"),
+                    stamp("[BOOT] ULTRON HOLOGRAM HUD v2.0"),
                     stamp("[NET ] $modeLabel"),
-                    stamp("[AUTH] ${if (isUnlocked) "BIOMETRIC BYPASS / OPEN" else "VOICE LOCK ACTIVE"}")
+                    stamp("[AUTH] ${if (isUnlocked) "READY" else "VOICE LOCK ACTIVE"}")
                 )
-            }
-
-            LaunchedEffect(Unit) {
-                while (true) {
-                    delay(480L)
-                    cursorOn = !cursorOn
-                }
             }
 
             fun runCommand(cmd: String) {
@@ -126,12 +112,12 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             fun startListening() {
                 if (!isUnlocked) return
                 if (ContextCompat.checkSelfPermission(this@HackerPopupActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                    replyText = "ERR: RECORD_AUDIO permission required in Settings."
+                    replyText = "RECORD_AUDIO permission required in Settings."
                     logs.add(stamp("[ERR ] MIC_ACCESS_DENIED"))
                     return
                 }
                 if (!SpeechRecognizer.isRecognitionAvailable(this@HackerPopupActivity)) {
-                    replyText = "ERR: SpeechRecognizer unavailable."
+                    replyText = "SpeechRecognizer unavailable."
                     logs.add(stamp("[ERR ] STT_ENGINE_MISSING"))
                     return
                 }
@@ -153,7 +139,7 @@ class HackerPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         }
                         override fun onError(error: Int) {
                             micLevel = 0.12f
-if (!isMicActive) return
+                            if (!isMicActive) return
                             if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                                 orbState = UltronOrbView.State.STANDBY
                                 logs.add(stamp("[MIC ] Sun nahi paya — dubara bolein"))
@@ -163,7 +149,18 @@ if (!isMicActive) return
                                         if (isPopupActive && isMicActive) startListening()
                                     }
                                 }
-                            } else if (error == 11 || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) { orbState = UltronOrbView.State.STANDBY; speechRecognizer?.destroy(); speechRecognizer = null; logs.add(stamp("[MIC ] Reconnecting speech service (code=$error)...")); if (isPopupActive && isMicActive) { scope.launch { delay(1500L); if (isPopupActive && isMicActive) startListening() } } } else {
+                            } else if (error == 11 || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) {
+                                orbState = UltronOrbView.State.STANDBY
+                                speechRecognizer?.destroy()
+                                speechRecognizer = null
+                                logs.add(stamp("[MIC ] Reconnecting speech service (code=$error)..."))
+                                if (isPopupActive && isMicActive) {
+                                    scope.launch {
+                                        delay(1500L)
+                                        if (isPopupActive && isMicActive) startListening()
+                                    }
+                                }
+                            } else {
                                 orbState = UltronOrbView.State.STANDBY
                                 if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                                     isMicActive = false
@@ -220,7 +217,7 @@ if (!isMicActive) return
                 }
                 isVerifying = true
                 orbState = UltronOrbView.State.THINKING
-                replyText = "SPEAK 2 SECONDS TO VERIFY VOICEPRINT..."
+                replyText = "Speak 2 seconds to verify voiceprint..."
                 logs.add(stamp("[LOCK] SAMPLING VOICE VECTOR..."))
                 scope.launch {
                     val (matched, score) = UltronVoiceLock.verify(this@HackerPopupActivity)
@@ -229,12 +226,12 @@ if (!isMicActive) return
                     if (matched) {
                         isUnlocked = true
                         logs.add(stamp("[LOCK] MATCH=${pct}% :: ACCESS GRANTED"))
-                        replyText = "IDENTITY VERIFIED. LISTENING..."
+                        replyText = "Identity verified. Listening..."
                         startListening()
                     } else {
                         orbState = UltronOrbView.State.STANDBY
                         logs.add(stamp("[LOCK] MATCH=${pct}% :: ACCESS DENIED"))
-                        replyText = "VOICE MISMATCH ($pct%). TAP VERIFY TO RETRY."
+                        replyText = "Voice mismatch ($pct%). Tap verify to retry."
                     }
                 }
             }
@@ -262,174 +259,226 @@ if (!isMicActive) return
                 }
             }
 
-            val matrixGreen = Color(0xFF00FF41)
-            val darkGreen = Color(0xFF003B14)
+            val bgDark = Color(0xFF000306)
+            val cardBg = Color(0xFF041219)
             val cyan = Color(0xFF00F0FF)
-            val alertRed = Color(0xFFFF3355)
+            val activeGreen = Color(0xFF10F5A0)
+            val mutedRed = Color(0xFFFF3355)
+
+            val statusLabel = when {
+                !isUnlocked -> "VOICE LOCKED"
+                orbState == UltronOrbView.State.LISTENING -> "LISTENING"
+                orbState == UltronOrbView.State.THINKING -> "THINKING"
+                orbState == UltronOrbView.State.SPEAKING -> "SPEAKING"
+                isMicActive -> "MIC ACTIVE"
+                else -> "STANDBY"
+            }
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xF5010502))
+                    .background(bgDark)
             ) {
-                // Full-screen animated Matrix falling code rain background
-                MatrixRainBackground(color = matrixGreen)
-
-                // Subtle CRT scanline overlay
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    var y = 0f
-                    while (y < size.height) {
-                        drawLine(
-                            color = Color.Black.copy(alpha = 0.28f),
-                            start = Offset(0f, y),
-                            end = Offset(size.width, y),
-                            strokeWidth = 2f
-                        )
-                        y += 6f
-                    }
-                }
-
-                // Foreground Hacker Terminal HUD
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .statusBarsPadding().navigationBarsPadding().padding(14.dp)
-                        .border(1.5.dp, matrixGreen.copy(alpha = 0.85f), RoundedCornerShape(8.dp))
-                        .background(Color(0xB8020A04), RoundedCornerShape(8.dp))
-                        .padding(12.dp),
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // Terminal Title Bar
+                    // Pro Hologram Top Bar
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, matrixGreen.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
-                            .background(darkGreen.copy(alpha = 0.55f))
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
                             Text(
-                                text = "┌─[ ULTRON@ROOT://LIVE-HUD ]",
-                                color = matrixGreen,
+                                text = "ULTRON",
+                                color = Color.White,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 20.sp,
+                                letterSpacing = 3.sp
+                            )
+                            Text(
+                                text = modeLabel,
+                                color = cyan,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                letterSpacing = 1.sp
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (showAvatar) "[ORB]" else "[FACE]",
+                                color = cyan,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
+                                fontSize = 11.sp,
+                                modifier = Modifier
+                                    .border(1.dp, cyan.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
+                                    .background(cardBg, RoundedCornerShape(999.dp))
+                                    .clickable { showAvatar = !showAvatar }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                             Text(
-                                text = "└─$modeLabel",
-                                color = cyan,
+                                text = "[EXIT]",
+                                color = mutedRed,
                                 fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                modifier = Modifier
+                                    .border(1.dp, mutedRed.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
+                                    .background(cardBg, RoundedCornerShape(999.dp))
+                                    .clickable { finish() }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { Text(text = if (showAvatar) "[ORB]" else "[FACE]", color = cyan, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.border(1.dp, cyan, RoundedCornerShape(4.dp)).clickable { showAvatar = !showAvatar }.padding(horizontal = 7.dp, vertical = 4.dp)); Text(text = "[EXIT]",
-                            color = alertRed,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            modifier = Modifier
-                                .border(1.dp, alertRed, RoundedCornerShape(4.dp))
-                                .clickable { finish() }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)) }
                     }
 
-                    // Orb + Live Audio Equalizer Waveform
+                    // Centerpiece: Large Frameless Hologram Avatar / Orb
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        if (showAvatar) { UltronAvatarView(state = orbState, emotion = currentEmotion, micLevel = micLevel, modifier = Modifier.size(185.dp).clickable { if (!isUnlocked) verifyVoice() else toggleMic() }) } else { AndroidView(
-                            factory = { ctx -> UltronOrbView(ctx) },
-                            update = { view -> view.state = orbState },
-                            modifier = Modifier
-                                .size(148.dp)
-                                .clickable { if (!isUnlocked) verifyVoice() else toggleMic() }
-                        )
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        HackerWaveformBars(
-                            level = if (orbState == UltronOrbView.State.LISTENING || orbState == UltronOrbView.State.SPEAKING) micLevel else 0.14f,
-                            color = if (orbState == UltronOrbView.State.LISTENING) alertRed else matrixGreen
-                        )
-                    }
-
-                    // Live Prompt / Output Terminal Panel
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = Color(0xCC031107),
-                        border = BorderStroke(1.dp, matrixGreen.copy(alpha = 0.7f)),
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Text(
-                                text = "root@user:~$ $transcript${if (cursorOn) "█" else " "}",
-                                color = cyan,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 12.sp,
-                                maxLines = 2
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "ultron@core:> $replyText",
-                                color = matrixGreen,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-
-                    // Scrolling System Log Console
-                    LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f)
-                            .padding(vertical = 8.dp)
-                            .background(Color(0xD9010703), RoundedCornerShape(6.dp))
-                            .border(1.dp, matrixGreen.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
-                            .padding(8.dp)
+                            .weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
-                        items(logs.takeLast(14)) { line ->
-                            Text(
-                                text = line,
-                                color = matrixGreen.copy(alpha = 0.9f),
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp
+                        if (showAvatar) {
+                            UltronAvatarView(
+                                state = orbState,
+                                emotion = currentEmotion,
+                                micLevel = micLevel,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { if (!isUnlocked) verifyVoice() else toggleMic() }
                             )
+                        } else {
+                            AndroidView(
+                                factory = { ctx -> UltronOrbView(ctx) },
+                                update = { view -> view.state = orbState },
+                                modifier = Modifier
+                                    .size(230.dp)
+                                    .clickable { if (!isUnlocked) verifyVoice() else toggleMic() }
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        // Status Pill
+                        Box(
+                            modifier = Modifier
+                                .background(cardBg, RoundedCornerShape(999.dp))
+                                .border(1.dp, cyan.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = statusLabel,
+                                color = if (orbState == UltronOrbView.State.LISTENING) activeGreen else cyan,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                letterSpacing = 1.5.sp
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        // Cyan #00F0FF Waveform Bars
+                        HackerWaveformBars(
+                            level = if (orbState == UltronOrbView.State.LISTENING || orbState == UltronOrbView.State.SPEAKING) micLevel else 0.16f,
+                            color = cyan
+                        )
+
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        // Clean Transcript & Reply Card
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = cardBg,
+                            border = BorderStroke(1.dp, cyan.copy(alpha = 0.28f)),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = transcript,
+                                    color = Color(0xFFB8E9F2),
+                                    fontSize = 13.sp,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = replyText,
+                                    color = cyan,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 3
+                                )
+                            }
                         }
                     }
 
                     // Bottom Action Bar
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Button(
                             onClick = { if (!isUnlocked) verifyVoice() else toggleMic() },
                             enabled = !isVerifying,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(4.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = if (isMicActive) alertRed else matrixGreen, contentColor = if (isMicActive) Color.White else Color.Black)
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = when {
+                                    !isUnlocked -> cyan
+                                    isMicActive -> activeGreen
+                                    else -> mutedRed
+                                },
+                                contentColor = when {
+                                    !isUnlocked || isMicActive -> Color.Black
+                                    else -> Color.White
+                                }
+                            )
                         ) {
                             Text(
-                                text = if (!isUnlocked) "VERIFY VOICE" else if (isMicActive) "MIC OFF" else "MIC ON",
+                                text = when {
+                                    !isUnlocked -> "VERIFY VOICE"
+                                    isMicActive -> "MIC ON"
+                                    else -> "MIC OFF"
+                                },
                                 fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.sp
                             )
                         }
                         OutlinedButton(
                             onClick = { finish() },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(4.dp),
-                            border = BorderStroke(1.dp, cyan)
+                            modifier = Modifier
+                                .weight(0.75f)
+                                .height(50.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, cyan.copy(alpha = 0.55f))
                         ) {
                             Text(
-                                text = "TERMINATE",
+                                text = "CLOSE",
                                 color = cyan,
                                 fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp
                             )
                         }
                     }
@@ -460,6 +509,7 @@ if (!isMicActive) return
             })
         }
     }
+
     override fun onResume() {
         super.onResume()
         isPopupActive = true
@@ -486,56 +536,6 @@ if (!isMicActive) return
         tts?.stop()
         tts?.shutdown()
         super.onDestroy()
-    }
-}
-
-@Composable
-private fun MatrixRainBackground(color: Color) {
-    val glyphs = "01アイウエオカキクケコサシスセソタチツテト#$%&*+<>/"
-    val columns = 24
-    val drops = remember { MutableList(columns) { Random.nextInt(0, 40) } }
-    var tick by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(75L)
-            for (i in drops.indices) {
-                drops[i] = (drops[i] + 1) % 44
-                if (Random.nextFloat() < 0.06f) drops[i] = 0
-            }
-            tick++
-        }
-    }
-
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val currentTick = tick // trigger redraw
-        val colW = size.width / columns
-        val rowH = 38f
-        val paint = android.graphics.Paint().apply {
-            isAntiAlias = true
-            textSize = 26f
-            typeface = android.graphics.Typeface.MONOSPACE
-        }
-        drawIntoCanvas { canvas ->
-            for (c in 0 until columns) {
-                val head = drops[c]
-                for (trail in 0 until 8) {
-                    val row = head - trail
-                    if (row < 0) continue
-                    val y = row * rowH
-                    if (y > size.height) continue
-                    val ch = glyphs[abs(c * 31 + row * 17 + currentTick) % glyphs.length].toString()
-                    val alpha = if (trail == 0) 220 else (170 - trail * 20).coerceAtLeast(15)
-                    paint.color = android.graphics.Color.argb(
-                        alpha,
-                        (color.red * 255).toInt(),
-                        (color.green * 255).toInt(),
-                        (color.blue * 255).toInt()
-                    )
-                    canvas.nativeCanvas.drawText(ch, c * colW + 4f, y, paint)
-                }
-            }
-        }
     }
 }
 
