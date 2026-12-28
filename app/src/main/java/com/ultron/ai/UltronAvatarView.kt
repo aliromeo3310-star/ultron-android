@@ -158,7 +158,7 @@ fun UltronAvatarView(
                         }
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, url: String?) {
-                                super.onPageFinished(view, url))
+                                super.onPageFinished(view, url)
                                 if (useSimli) view?.evaluateJavascript("window.startSimliSession(${org.json.JSONObject.quote(simliKey)}, ${org.json.JSONObject.quote(simliFaceId)});", null)
                                 view?.evaluateJavascript("if (window.setUltronState) window.setUltronState('$stateStr');", null)
                                 view?.evaluateJavascript("if (window.setUltronEmotion) window.setUltronEmotion('$emotionStr');", null)
