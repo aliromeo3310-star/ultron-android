@@ -50,6 +50,11 @@ object UltronPrefs {
     fun getApiKey(ctx: Context): String = prefs(ctx).getString(KEY_API, "") ?: ""
     fun setApiKey(ctx: Context, key: String) = prefs(ctx).edit().putString(KEY_API, key.trim()).apply()
 
+    fun getSimliApiKey(context: Context): String = prefs(context).getString("simli_api_key", "") ?: ""
+    fun setSimliApiKey(context: Context, key: String) { prefs(context).edit().putString("simli_api_key", key.trim()).apply() }
+    fun getSimliFaceId(context: Context): String = prefs(context).getString("simli_face_id", "14c60d62-6ebf-424d-b626-1f4f91c33b04") ?: "14c60d62-6ebf-424d-b626-1f4f91c33b04"
+    fun setSimliFaceId(context: Context, id: String) { prefs(context).edit().putString("simli_face_id", id.trim().ifBlank { "14c60d62-6ebf-424d-b626-1f4f91c33b04" }).apply() }
+    
     fun isOfflineOnly(ctx: Context): Boolean = false
     fun setOfflineOnly(ctx: Context, value: Boolean) {}
 
