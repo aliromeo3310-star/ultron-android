@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Ultron Simli Hologram</title>
+  <style>
+    :root { --accent: #00f0ff; --glow: rgba(0, 240, 255, 0.55); }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #020b0e;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .wrap {
+      position: relative;
+      width: 100%; height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 45%, rgba(0,240,255,0.14) 0%, #020b0e 70%);
+    }
+    video {
+      width: 100%; height: 100%;
+      object-fit: cover;
+      opacity: 0;
+      transition: opacity 0.4s ease;
+      filter: contrast(1.06) saturate(0.9) hue-rotate(8deg) drop-shadow(0 0 12px var(--glow));
+    }
+    video.ready { opacity: 0.94; }
+    .scanlines {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: repeating-linear-gradient(
+        to bottom,
+        rgba(0, 240, 255, 0.05) 0px,
+        rgba(0, 240, 255, 0.05) 1px,
+        transparent 1px,
+        transparent 4px
+      );
+      mix-blend-mode: screen;
+    }
+    .ring {
+      position: absolute;
+      inset: 6px;
+      border-radius: 16px;
+      border: 1.5px solid var(--accent);
+      box-shadow: inset 0 0 18px var(--glow), 0 0 18px var(--glow);
+      pointer-events: none;
+      opacity: 0.65;
+      transition: border-color 0.3s ease, box-shadow 0.3s ease;
+    }
+    .badge {
+      position: absolute;
+      bottom: 8px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: rgba(2, 11, 14, 0.86);
+      border: 1px solid var(--accent);
+      color: var(--accent);
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      white-space: nowrap;
+      max-width: 92%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <video id="video" autoplay playsinline muted></video>
+    <audio id="audio" autoplay></audio>
+    <div class="scanlines"></div>
+    <div class="ring" id="ring"></div>
+    <div class="badge" id="badge">SIMLI INIT...</div>
+  </div>
+  <script>
+    const SIMLI_API = "https://api.simli.ai";
+    const SIMLI_WS = "wss://api.simli.ai";
+    const DEFAULT_FACE = "14c60d62-6ebf-424d-b626-1f4f91c33b04";
+    const EMOTION_COLORS = {
+      CARING: ["#00f0ff", "rgba(0,240,255,0.55)"],
+      HAPPY:  ["#4adeff", "rgba(74,222,255,0.55)"],
+      SAD:    ["#60a5fa", "rgba(96,165,250,0.55)"],
+      ANGRY:  ["#fb7185", "rgba(251,113,133,0.6)"]
+    };
+
+    const videoEl = document.getElementById("video");
+    const audioEl = document.getElementById("audio");
+    const badgeEl = document.getElementById("badge");
+    let session = null;
+    let readyForAudio = false;
+
+    function report(msg) {
+      badgeEl.textContent = msg;
+      try {
+        if (window.UltronBridge && window.UltronBridge.reportStatus) {
+          window.UltronBridge.reportStatus(msg);
+        }
+      } catch (_) {}
+    }
+
+    window.setUltronEmotion = function (emotion) {
+      const key = (emotion || "CARING").toUpperCase();
+      const pair = EMOTION_COLORS[key] || EMOTION_COLORS.CARING;
+      document.documentElement.style.setProperty("--accent", pair[0]);
+      document.documentElement.style.setProperty("--glow", pair[1]);
+    };
+
+    window.setUltronState = function (st) {
+      const ring = document.getElementById("ring");
+      if (ring) ring.style.opacity = st === "SPEAKING" ? "0.95" : "0.55";
+    };
+
+    function closeSession() {
+      readyForAudio = false;
+      if (!session) return;
+      const s = session;
+      session = null;
+      try { s.ws.close(); } catch (_) {}
+      try { s.pc.close(); } catch (_) {}
+      videoEl.classList.remove("ready");
+    }
+
+    window.stopSimliSession = function () {
+      closeSession();
+      report("SIMLI STOPPED");
+    };
+
+    function iceGathered(pc, quietMs = 300) {
+      return new Promise((resolve) => {
+        if (pc.iceGatheringState === "complete") return resolve();
+        let timer = setTimeout(resolve, quietMs);
+        pc.addEventListener("icecandidate", (evt) => {
+          clearTimeout(timer);
+          if (evt.candidate) timer = setTimeout(resolve, quietMs);
+          else resolve();
+        });
+      });
+    }
+
+    window.startSimliSession = async function (apiKey, faceId) {
+      if (!apiKey || !apiKey.trim()) {
+        report("NO SIMLI KEY");
+        return;
+      }
+      closeSession();
+      const key = apiKey.trim();
+      const fid = (faceId && faceId.trim()) ? faceId.trim() : DEFAULT_FACE;
+      report("SIMLI TOKEN...");
+      try {
+        const headers = { "x-simli-api-key": key };
+        const [tokenRes, iceRes] = await Promise.all([
+          fetch(SIMLI_API + "/compose/token", {
+            method: "POST",
+            headers: { "x-simli-api-key": key, "Content-Type": "application/json" },
+            body: JSON.stringify({
+              faceId: fid,
+              handleSilence: true,
+              maxSessionLength: 600,
+              maxIdleTime: 180
+            })
+          }),
+          fetch(SIMLI_API + "/compose/ice", { headers })
+        ]);
+        if (!tokenRes.ok) {
+          const errTxt = await tokenRes.text();
+          report("ERR TOKEN " + tokenRes.status);
+          console.error(errTxt);
+          return;
+        }
+        const tokenData = await tokenRes.json();
+        const iceServers = iceRes.ok ? await iceRes.json() : [{ urls: ["stun:stun.l.google.com:19302"] }];
+
+        report("SIMLI CONNECTING...");
+        const wsUrl = SIMLI_WS + "/compose/webrtc/p2p?session_token=" + encodeURIComponent(tokenData.session_token) + "&enableSFU=true";
+        const ws = new WebSocket(wsUrl);
+        const pc = new RTCPeerConnection({ iceServers });
+        pc.addTransceiver("audio", { direction: "recvonly" });
+        pc.addTransceiver("video", { direction: "recvonly" });
+        pc.addEventListener("track", (evt) => {
+          const target = evt.track.kind === "video" ? videoEl : audioEl;
+          target.srcObject = evt.streams[0];
+          if (evt.track.kind === "video") {
+            videoEl.classList.add("ready");
+            report("SIMLI LIVE");
+          }
+        });
+        pc.addEventListener("connectionstatechange", () => {
+          if (pc.connectionState === "failed") {
+            report("SIMLI RTC FAILED");
+            closeSession();
+          }
+        });
+
+        session = { ws, pc };
+        const opened = new Promise((resolve, reject) => {
+          ws.addEventListener("open", resolve, { once: true });
+          ws.addEventListener("error", () => reject(new Error("WS failed")), { once: true });
+        });
+
+        ws.addEventListener("message", async ({ data }) => {
+          if (typeof data !== "string") return;
+          if (data.startsWith("{")) {
+            try {
+              const msg = JSON.parse(data);
+              if (msg.type === "answer") {
+                await pc.setRemoteDescription(msg);
+              }
+            } catch (e) {
+              report("ERR SDP");
+            }
+          } else if (data === "START") {
+            readyForAudio = true;
+            report("SIMLI READY");
+          } else if (data === "SPEAK") {
+            report("SIMLI SPEAKING");
+          } else if (data === "SILENT") {
+            report("SIMLI LIVE");
+          } else if (data === "STOP") {
+            report("SIMLI ENDED");
+            closeSession();
+          } else if (/^(ERROR|RATE LIMIT|STOP REASON)/.test(data)) {
+            report("ERR: " + data.slice(0, 28));
+            closeSession();
+          }
+        });
+
+        ws.addEventListener("close", () => {
+          if (session && session.ws === ws) closeSession();
+        });
+
+        await pc.setLocalDescription(await pc.createOffer());
+        await iceGathered(pc);
+        await opened;
+        ws.send(JSON.stringify({ type: pc.localDescription.type, sdp: pc.localDescription.sdp }));
+      } catch (e) {
+        report("ERR: " + (e && e.message ? e.message.slice(0, 24) : "SIMLI"));
+        closeSession();
+      }
+    };
+
+    window.sendSimliPcmBase64 = function (b64) {
+      if (!session || !readyForAudio || !b64) return;
+      try {
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const CHUNK = 6000;
+        for (let i = 0; i < bytes.length; i += CHUNK) {
+          session.ws.send(bytes.subarray(i, i + CHUNK));
+        }
+      } catch (_) {}
+    };
+
+    window.skipSimliAudio = function () {
+      if (session && readyForAudio) {
+        try { session.ws.send("SKIP"); } catch (_) {}
+      }
+    };
+  </script>
+</body>
+</html>
