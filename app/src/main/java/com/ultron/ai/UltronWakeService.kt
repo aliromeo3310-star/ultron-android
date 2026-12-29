@@ -127,6 +127,15 @@ const val ACTION_RESUME = "com.ultron.ai.action.RESUME_WAKE"
     }
 
     private fun launchHackerPopup(prompt: String) {
+        try {
+            UltronFloatingOverlayService.start(
+                this,
+                if (prompt == "ultron") "Listening..." else "Sun liya: $prompt",
+                "LISTENING"
+            )
+        } catch (_: Exception) {
+        }
+
         val popupIntent = Intent(this, HackerPopupActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             putExtra(EXTRA_WAKE_PROMPT, prompt)
