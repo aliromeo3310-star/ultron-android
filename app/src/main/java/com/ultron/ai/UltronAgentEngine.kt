@@ -503,17 +503,31 @@ class UltronAgentEngine(private val context: Context) {
         if (apiKey.isEmpty() || !isOnline()) return@withContext null
 
         val models = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash")
-        val historyBlock = if (history.isEmpty()) "none" else history.takeLast(6).joinToString(" -> ")
+        val historyBlock = if (history.isEmpty()) "none" else history.takeLast(12).joinToString(" -> ")
         val prompt = """
-You are ULTRON's autonomous Android screen-control planner.
+You are ULTRON, an autonomous Android AI assistant (female voice) that controls the phone screen like a smart agent.
+The user may speak in Roman Urdu, Hindi, English, or Urdu script (STT often mishears words slightly — infer the real intent naturally).
+
 Reply with JSON ONLY (no markdown, no explanation):
-{"action":"open_app|click|type|scroll_down|scroll_up|back|open_url|done","value":"...","status":"short Roman Urdu live status"}
+{"action":"chat|open_app|click|tap_xy|type|press_enter|scroll_down|scroll_up|back|home|open_url|wait|done","value":"...","status":"short natural Roman Urdu status spoken aloud"}
+
 Rules:
-- Use open_app with app name (e.g. "whatsapp", "youtube", "chrome") if target app is not open yet.
-- Use click with visible button/text from the screen summary.
-- Use type with text to type into the active/focused input field.
-- Use open_url with a full https:// URL when opening a web search or video directly helps.
-- Use done when the goal is completed or cannot proceed further.
+- If the user is only greeting, chatting, or asking a general question that does NOT require touching/opening any app or screen, return {"action":"chat","value":"","status":"..."} on the FIRST step.
+- For ANY action request (opening apps, sending messages, searching, playing videos/movies, fullscreen, settings, scrolling, going back, clicking anything), execute step by step!
+- Available screen actions:
+  * open_app: value is app name (e.g. "whatsapp", "youtube", "chrome", "instagram", "settings") or package name.
+  * click: value is exact visible label/text from Visible screen.
+  * tap_xy: value is "x,y" using the @(x,y) coordinates from Visible screen (use when click FAILED or label is ambiguous/missing).
+  * type: value is exact text to type into the focused/active input box.
+  * press_enter: submits the current input/search box.
+  * scroll_down / scroll_up: scroll the current screen.
+  * back: press Android Back (use IMMEDIATELY if an ad popup, VPN promo, redirect, or "This site can't be reached" page appears!).
+  * home: go to Home screen.
+  * open_url: value is full https:// URL when opening a web search or page directly is faster.
+  * wait: pause briefly while a page or app finishes loading.
+  * done: ONLY when the user's goal is actually completed or truly impossible. Put a warm final Roman Urdu message in status.
+- Check History carefully! Each entry shows action:value=OK or action:value=FAILED. If an action FAILED, do NOT repeat the exact same failed action — try tap_xy, scroll, back, or open_url instead.
+- Keep "status" very short (3–8 words, Roman Urdu female tone, e.g. "WhatsApp khol rahi hoon", "Search kar rahi hoon", "Ad band kar rahi hoon").
 
 Goal: $goal
 Current package: $currentPkg
