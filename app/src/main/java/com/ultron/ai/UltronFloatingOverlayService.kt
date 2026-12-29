@@ -20,6 +20,8 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioAttributes
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -29,6 +31,8 @@ import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -100,6 +104,7 @@ class UltronFloatingOverlayService : Service() {
 
     private lateinit var windowManager: WindowManager
     private lateinit var agentEngine: UltronAgentEngine
+    private val audioManager by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
@@ -108,16 +113,23 @@ class UltronFloatingOverlayService : Service() {
     private var isSessionActive = false
     private var isExecutingCommand = false
     private var isListening = false
+    private var isSpeaking = false
+    private var beepMuted = false
     private var sessionRecognizer: SpeechRecognizer? = null
 
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var pendingSpeakText: String? = null
+    private var pendingSpeakAfterCallback: (() -> Unit)? = null
+
     private val silenceTimeoutRunnable = Runnable {
-        if (!isExecutingCommand && isSessionActive) {
+        if (!isExecutingCommand && !isSpeaking && isSessionActive) {
             closeSessionAndResumeWake()
         }
     }
 
     private val restartListenRunnable = Runnable {
-        if (isSessionActive && !isExecutingCommand) {
+        if (isSessionActive && !isExecutingCommand && !isSpeaking) {
             if (System.currentTimeMillis() - lastActivityMs >= SILENCE_TIMEOUT_MS) {
                 closeSessionAndResumeWake()
             } else {
@@ -146,6 +158,147 @@ class UltronFloatingOverlayService : Service() {
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         agentEngine = UltronAgentEngine(this)
         createNotificationChannel()
+        initTts()
+    }
+
+    private fun initTts() {
+        try {
+            tts = TextToSpeech(this) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    tts?.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    configureBestVoice()
+                    tts?.setPitch(1.06f)
+                    tts?.setSpeechRate(0.98f)
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            mainHandler.post {
+                                isSpeaking = true
+                                stopSessionListening()
+                                unmuteRecognizerBeep()
+                                mainHandler.removeCallbacks(silenceTimeoutRunnable)
+                            }
+                        }
+
+                        override fun onDone(utteranceId: String?) {
+                            mainHandler.post {
+                                isSpeaking = false
+                                val cb = pendingSpeakAfterCallback
+                                pendingSpeakAfterCallback = null
+                                cb?.invoke()
+                            }
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            mainHandler.post {
+                                isSpeaking = false
+                                val cb = pendingSpeakAfterCallback
+                                pendingSpeakAfterCallback = null
+                                cb?.invoke()
+                            }
+                        }
+
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            mainHandler.post {
+                                isSpeaking = false
+                                val cb = pendingSpeakAfterCallback
+                                pendingSpeakAfterCallback = null
+                                cb?.invoke()
+                            }
+                        }
+                    })
+                    ttsReady = true
+                    val queued = pendingSpeakText
+                    pendingSpeakText = null
+                    if (!queued.isNullOrBlank()) {
+                        speakAndThen(queued, pendingSpeakAfterCallback)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            ttsReady = false
+        }
+    }
+
+    private fun configureBestVoice() {
+        val engine = tts ?: return
+        val candidates = listOf(Locale("ur", "PK"), Locale("hi", "IN"), Locale("en", "IN"), Locale.getDefault())
+        for (loc in candidates) {
+            val res = engine.isLanguageAvailable(loc)
+            if (res >= TextToSpeech.LANG_AVAILABLE) {
+                engine.language = loc
+                try {
+                    val femaleVoice = engine.voices?.firstOrNull { v ->
+                        val sameLang = v.locale.language.equals(loc.language, ignoreCase = true)
+                        val name = v.name.lowercase(Locale.ROOT)
+                        sameLang && (name.contains("female") || name.contains("urp") || name.contains("hin") || name.contains("hid") || name.contains("wavenet"))
+                    }
+                    if (femaleVoice != null) engine.voice = femaleVoice
+                } catch (_: Exception) {
+                }
+                break
+            }
+        }
+    }
+
+    private fun speakAndThen(text: String, onDone: (() -> Unit)? = null) {
+        val clean = text.trim()
+        if (clean.isEmpty()) {
+            onDone?.invoke()
+            return
+        }
+        mainHandler.post {
+            stopSessionListening()
+            unmuteRecognizerBeep()
+            mainHandler.removeCallbacks(silenceTimeoutRunnable)
+            pendingSpeakAfterCallback = onDone
+            if (!ttsReady || tts == null) {
+                pendingSpeakText = clean
+                // Fallback so listening resumes even if TTS never becomes ready
+                mainHandler.postDelayed({
+                    if (!ttsReady && pendingSpeakAfterCallback === onDone) {
+                        isSpeaking = false
+                        pendingSpeakAfterCallback = null
+                        onDone?.invoke()
+                    }
+                }, 1500L)
+                return@post
+            }
+            isSpeaking = true
+            val utteranceId = "ultron_${System.currentTimeMillis()}"
+            val result = tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            if (result == TextToSpeech.ERROR) {
+                isSpeaking = false
+                pendingSpeakAfterCallback = null
+                onDone?.invoke()
+            }
+        }
+    }
+
+    private fun muteRecognizerBeep() {
+        if (beepMuted) return
+        try {
+            audioManager.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0)
+            audioManager.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0)
+            beepMuted = true
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun unmuteRecognizerBeep() {
+        if (!beepMuted) return
+        try {
+            audioManager.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_UNMUTE, 0)
+            audioManager.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0)
+        } catch (_: Exception) {
+        } finally {
+            beepMuted = false
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -190,14 +343,14 @@ class UltronFloatingOverlayService : Service() {
     }
 
     private fun startSessionListening() {
-        if (!isSessionActive || isExecutingCommand || isListening) return
+        if (!isSessionActive || isExecutingCommand || isSpeaking || isListening) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             applyState("LISTENING", "Mic unavailable")
             return
         }
 
         mainHandler.post {
-            if (!isSessionActive || isExecutingCommand || isListening) return@post
+            if (!isSessionActive || isExecutingCommand || isSpeaking || isListening) return@post
             try {
                 if (sessionRecognizer == null) {
                     sessionRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
@@ -217,30 +370,39 @@ class UltronFloatingOverlayService : Service() {
                     )
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
                 }
                 isListening = true
+                muteRecognizerBeep()
                 applyState("LISTENING", "Listening...")
                 sessionRecognizer?.startListening(intent)
             } catch (_: Exception) {
                 isListening = false
+                destroySessionRecognizer()
                 scheduleNextListen(1500L)
             }
         }
     }
 
-    private fun stopSessionListening() {
-        isListening = false
-        mainHandler.removeCallbacks(restartListenRunnable)
+    private fun destroySessionRecognizer() {
         try {
             sessionRecognizer?.stopListening()
+            sessionRecognizer?.cancel()
             sessionRecognizer?.destroy()
         } catch (_: Exception) {
         }
         sessionRecognizer = null
     }
 
+    private fun stopSessionListening() {
+        isListening = false
+        mainHandler.removeCallbacks(restartListenRunnable)
+        destroySessionRecognizer()
+    }
+
     private fun scheduleNextListen(delayMs: Long) {
-        if (!isSessionActive || isExecutingCommand) return
+        if (!isSessionActive || isExecutingCommand || isSpeaking) return
         if (System.currentTimeMillis() - lastActivityMs >= SILENCE_TIMEOUT_MS) {
             closeSessionAndResumeWake()
             return
@@ -251,7 +413,7 @@ class UltronFloatingOverlayService : Service() {
 
     private val sessionListener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
-            if (isSessionActive && !isExecutingCommand) {
+            if (isSessionActive && !isExecutingCommand && !isSpeaking) {
                 applyState("LISTENING", "Listening...")
             }
         }
@@ -269,11 +431,18 @@ class UltronFloatingOverlayService : Service() {
 
         override fun onError(error: Int) {
             isListening = false
-            if (!isSessionActive || isExecutingCommand) return
+            if (!isSessionActive || isExecutingCommand || isSpeaking) return
+            val fatal = error != SpeechRecognizer.ERROR_NO_MATCH &&
+                error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+            if (fatal) {
+                destroySessionRecognizer()
+            } else {
+                try { sessionRecognizer?.cancel() } catch (_: Exception) {}
+            }
             if (System.currentTimeMillis() - lastActivityMs >= SILENCE_TIMEOUT_MS) {
                 closeSessionAndResumeWake()
             } else {
-                scheduleNextListen(1500L)
+                scheduleNextListen(1200L)
             }
         }
 
@@ -285,7 +454,7 @@ class UltronFloatingOverlayService : Service() {
                 resetSilenceTimer()
                 handleVoiceCommand(command)
             } else {
-                scheduleNextListen(1500L)
+                scheduleNextListen(900L)
             }
         }
 
@@ -305,15 +474,20 @@ class UltronFloatingOverlayService : Service() {
         if (command.isBlank()) return
         isExecutingCommand = true
         stopSessionListening()
+        unmuteRecognizerBeep()
         mainHandler.removeCallbacks(silenceTimeoutRunnable)
         applyState("ACTING", command)
 
         serviceScope.launch {
+            var displayAfter = ""
+            var speakAfter = ""
             try {
                 val lower = command.lowercase(Locale.getDefault())
                 val isMultiStep = listOf(
                     "whatsapp", "msg", "message", "bhejo", "youtube", "chrome",
-                    "search", "play", "send", "type", "likho", "click", "tap"
+                    "search", "play", "send", "type", "likho", "click", "tap",
+                    "واٹس ایپ", "میسج", "میسجز", "بھیجو", "لکھو", "یوٹیوب",
+                    "کروم", "سرچ", "چلاؤ", "کھولو", "کال", "کلک"
                 ).any { lower.contains(it) }
 
                 val acc = UltronAccessibilityService.instance
@@ -326,8 +500,9 @@ class UltronFloatingOverlayService : Service() {
                         val action = agentEngine.decideNextScreenAction(command, currentPkg, screen, history)
                         if (action == null) {
                             if (stepIndex == 1) {
-                                val fallback = agentEngine.processCommand(command, SoulMode.values().first(), emptyList())
+                                val fallback = agentEngine.processCommand(command, UltronPrefs.getSoulMode(this@UltronFloatingOverlayService), UltronPrefs.loadMemories(this@UltronFloatingOverlayService))
                                 finalStatus = fallback.text
+                                speakAfter = fallback.speakText
                             }
                             break
                         }
@@ -370,25 +545,32 @@ class UltronFloatingOverlayService : Service() {
                         }
                         delay(1400L)
                     }
-                    withContext(Dispatchers.Main) {
-                        applyState("LISTENING", finalStatus)
-                    }
+                    displayAfter = finalStatus
+                    if (speakAfter.isBlank()) speakAfter = finalStatus
                 } else {
-                    val reply = agentEngine.processCommand(command, SoulMode.values().first(), emptyList())
-                    withContext(Dispatchers.Main) {
-                        applyState("LISTENING", reply.text)
-                    }
+                    val reply = agentEngine.processCommand(
+                        command,
+                        UltronPrefs.getSoulMode(this@UltronFloatingOverlayService),
+                        UltronPrefs.loadMemories(this@UltronFloatingOverlayService)
+                    )
+                    displayAfter = reply.text
+                    speakAfter = reply.speakText.ifBlank { reply.text }
                 }
             } catch (_: Exception) {
-                withContext(Dispatchers.Main) {
-                    applyState("LISTENING", "Kuch masla aaya, dobara bolo.")
-                }
+                displayAfter = "Kuch masla aaya, dobara bolo."
+                speakAfter = displayAfter
             } finally {
                 withContext(Dispatchers.Main) {
+                    applyState("ACTING", displayAfter)
                     isExecutingCommand = false
                     if (isSessionActive) {
-                        resetSilenceTimer()
-                        scheduleNextListen(1200L)
+                        speakAndThen(speakAfter) {
+                            if (isSessionActive && !isExecutingCommand) {
+                                applyState("LISTENING", displayAfter)
+                                resetSilenceTimer()
+                                scheduleNextListen(500L)
+                            }
+                        }
                     }
                 }
             }
@@ -424,8 +606,13 @@ class UltronFloatingOverlayService : Service() {
     private fun closeSessionAndResumeWake() {
         isSessionActive = false
         isExecutingCommand = false
+        isSpeaking = false
+        pendingSpeakText = null
+        pendingSpeakAfterCallback = null
         mainHandler.removeCallbacksAndMessages(null)
+        try { tts?.stop() } catch (_: Exception) {}
         stopSessionListening()
+        unmuteRecognizerBeep()
         serviceScope.cancel()
         removeOverlays()
         try {
@@ -441,8 +628,18 @@ class UltronFloatingOverlayService : Service() {
     override fun onDestroy() {
         isSessionActive = false
         isExecutingCommand = false
+        isSpeaking = false
+        pendingSpeakText = null
+        pendingSpeakAfterCallback = null
         mainHandler.removeCallbacksAndMessages(null)
+        try {
+            tts?.stop()
+            tts?.shutdown()
+        } catch (_: Exception) {
+        }
+        tts = null
         stopSessionListening()
+        unmuteRecognizerBeep()
         serviceScope.cancel()
         removeOverlays()
         super.onDestroy()
@@ -489,9 +686,9 @@ class UltronFloatingOverlayService : Service() {
                 text = "Listening..."
                 setTextColor(Color.parseColor("#E6FCFF"))
                 textSize = 13f
-                maxLines = 2
+                maxLines = 5
                 ellipsize = TextUtils.TruncateAt.END
-                maxWidth = dp(200f)
+                maxWidth = dp(245f)
                 setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
                 background = GradientDrawable().apply {
                     setColor(Color.parseColor("#E6020810"))
