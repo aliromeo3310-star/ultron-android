@@ -392,7 +392,8 @@ class UltronAgentEngine(private val context: Context) {
 
         // 9. Open installed apps by name (offline) — skip early return if multi-step intent is present
         val hasMultiStepIntent = listOf(
-            "msg", "message", "bhejo", "likho", "search", "play", "chalao", "video", "song", "ko "
+            "msg", "message", "bhejo", "likho", "search", "play", "chalao", "video", "song", "ko ",
+            "میسج", "میسجز", "بھیجو", "لکھو", "سرچ", "چلاؤ", "ویڈیو", "گانا", "کو "
         ).any { lower.contains(it) }
         if (!hasMultiStepIntent && (lower.startsWith("open ") || lower.endsWith(" kholo") || lower.contains("khol do") || lower.endsWith(" chalao") || lower.contains("کھولو") || lower.contains("چلاؤ") || lower.contains("اوپن"))) {
             val appName = lower
