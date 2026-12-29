@@ -46,25 +46,43 @@ class UltronAccessibilityService : AccessibilityService() {
         return rootInActiveWindow?.packageName?.toString()
     }
 
-    fun readScreenSummary(maxItems: Int = 40): String {
+    fun readScreenSummary(maxItems: Int = 60): String {
         val root = rootInActiveWindow ?: return "Screen unavailable"
         val items = mutableListOf<String>()
         collectNodes(root, items, maxItems)
+        if (items.isEmpty()) return "No interactive elements detected"
         return items.joinToString("\n")
     }
 
     private fun collectNodes(node: AccessibilityNodeInfo?, out: MutableList<String>, maxItems: Int) {
         if (node == null || out.size >= maxItems) return
-        val text = node.text?.toString()?.trim().orEmpty()
-        val desc = node.contentDescription?.toString()?.trim().orEmpty()
-        val label = if (text.isNotEmpty()) text else desc
-        if (label.isNotEmpty() && (node.isClickable || node.isEditable || node.isScrollable || label.length <= 60)) {
-            val tag = buildString {
-                if (node.isEditable) append("[INPUT] ")
-                else if (node.isClickable) append("[BTN] ")
-                append(label.take(80))
+        if (node.isVisibleToUser) {
+            val text = node.text?.toString()?.trim().orEmpty()
+            val desc = node.contentDescription?.toString()?.trim().orEmpty()
+            val resId = node.viewIdResourceName?.substringAfterLast("/")?.trim().orEmpty()
+            val label = when {
+                text.isNotEmpty() -> text
+                desc.isNotEmpty() -> desc
+                node.isClickable || node.isEditable -> resId
+                else -> ""
             }
-            out.add(tag)
+            if (label.isNotEmpty() && (node.isClickable || node.isEditable || node.isScrollable || label.length <= 65)) {
+                val rect = Rect()
+                node.getBoundsInScreen(rect)
+                val coords = if (!rect.isEmpty) " @(${rect.exactCenterX().toInt()},${rect.exactCenterY().toInt()})" else ""
+                val tag = buildString {
+                    when {
+                        node.isEditable -> append("[INPUT] ")
+                        node.isClickable -> append("[BTN] ")
+                        node.isScrollable -> append("[SCROLL] ")
+                    }
+                    append(label.take(75))
+                    if (node.isClickable || node.isEditable) append(coords)
+                }
+                if (out.lastOrNull() != tag) {
+                    out.add(tag)
+                }
+            }
         }
         for (i in 0 until node.childCount) {
             collectNodes(node.getChild(i), out, maxItems)
@@ -74,7 +92,11 @@ class UltronAccessibilityService : AccessibilityService() {
 
     fun clickByText(query: String): Boolean {
         val root = rootInActiveWindow ?: return false
-        val target = findNodeByText(root, query.trim().lowercase()) ?: return false
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return false
+        val target = findNodeByText(root, q, exact = true)
+            ?: findNodeByText(root, q, exact = false)
+            ?: return false
         if (clickNodeOrParent(target)) return true
         val rect = Rect()
         target.getBoundsInScreen(rect)
@@ -84,15 +106,21 @@ class UltronAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun findNodeByText(node: AccessibilityNodeInfo?, q: String): AccessibilityNodeInfo? {
+    private fun findNodeByText(node: AccessibilityNodeInfo?, q: String, exact: Boolean): AccessibilityNodeInfo? {
         if (node == null || q.isEmpty()) return null
-        val text = node.text?.toString()?.lowercase().orEmpty()
-        val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
-        if (text.contains(q) || desc.contains(q)) {
-            return node
+        if (node.isVisibleToUser) {
+            val text = node.text?.toString()?.trim()?.lowercase().orEmpty()
+            val desc = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+            val resId = node.viewIdResourceName?.substringAfterLast("/")?.trim()?.lowercase().orEmpty()
+            val matched = if (exact) {
+                text == q || desc == q || resId == q
+            } else {
+                text.contains(q) || desc.contains(q) || resId.contains(q)
+            }
+            if (matched) return node
         }
         for (i in 0 until node.childCount) {
-            val found = findNodeByText(node.getChild(i), q)
+            val found = findNodeByText(node.getChild(i), q, exact)
             if (found != null) return found
         }
         return null
@@ -121,6 +149,13 @@ class UltronAccessibilityService : AccessibilityService() {
         return input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
+    fun submitInput(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        val root = rootInActiveWindow ?: return false
+        val input = findFocusedOrEditableNode(root) ?: return false
+        return input.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+    }
+
     private fun findFocusedOrEditableNode(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
         if (node == null) return null
         if (node.isEditable && node.isFocused) return node
@@ -139,6 +174,14 @@ class UltronAccessibilityService : AccessibilityService() {
             if (found != null) return found
         }
         return null
+    }
+
+    fun tapXY(value: String): Boolean {
+        val parts = value.replace("(", "").replace(")", "").split(",", " ").mapNotNull {
+            it.trim().toFloatOrNull()
+        }
+        if (parts.size < 2) return false
+        return tapAt(parts[0], parts[1])
     }
 
     fun tapAt(x: Float, y: Float): Boolean {
