@@ -9,6 +9,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.provider.AlarmClock
 import android.provider.Settings
 import kotlinx.coroutines.Dispatchers
@@ -162,6 +163,107 @@ val emotion: SoulEmotion = SoulEmotion.CARING
         val input = rawInput.trim()
         val lower = input.lowercase(Locale.getDefault())
 
+        // Helper to update floating hologram edge glow + caption safely
+        fun updateHolo(state: String, caption: String) {
+            try {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)) {
+                    UltronFloatingOverlayService.updateStatus(context, state, caption)
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        // 0. On-screen Accessibility Control & Floating Hologram commands
+        if (lower.contains("floating") && (lower.contains("on") || lower.contains("start") || lower.contains("chala") || lower.contains("khol"))) {
+            try {
+                UltronFloatingOverlayService.start(context, "Hologram active — listening", "LISTENING")
+            } catch (_: Exception) {
+            }
+            return AgentReply("Floating hologram mode on kar diya hai.", "[HOLO] Overlay started")
+        }
+        if (lower.contains("floating") && (lower.contains("off") || lower.contains("band") || lower.contains("stop"))) {
+            try {
+                UltronFloatingOverlayService.stop(context)
+            } catch (_: Exception) {
+            }
+            return AgentReply("Floating hologram band kar diya hai.", "[HOLO] Overlay stopped")
+        }
+
+        val acc = UltronAccessibilityService.instance
+        if (lower == "back" || lower.contains("peeche jao") || lower.contains("piche jao") || lower.contains("go back") || lower.contains("واپس")) {
+            if (acc != null && acc.goBack()) {
+                updateHolo("ACTING", "Back press kar rahi hoon...")
+                return AgentReply("Back kar diya hai.", "[ACC] GLOBAL_ACTION_BACK")
+            }
+            return AgentReply("Back karne ke liye Accessibility Service ON karein.", "[ACC] Not connected")
+        }
+        if (lower.contains("home screen") || lower.contains("home jao") || lower.contains("go home") || lower == "home") {
+            if (acc != null && acc.goHome()) {
+                updateHolo("ACTING", "Home screen par ja rahi hoon...")
+                return AgentReply("Home screen par aa gayi hoon.", "[ACC] GLOBAL_ACTION_HOME")
+            }
+            return AgentReply("Home screen ke liye Accessibility Service ON karein.", "[ACC] Not connected")
+        }
+        if (lower.contains("full screen") || lower.contains("fullscreen")) {
+            if (acc != null) {
+                updateHolo("ACTING", "Full screen try kar rahi hoon...")
+                val ok = acc.clickByText("full screen") || acc.clickByText("fullscreen") || acc.clickByText("expand")
+                if (ok) return AgentReply("Full screen mode on kar diya hai.", "[ACC] Fullscreen clicked")
+            }
+            return AgentReply("Full screen button nahi mila ya Accessibility OFF hai.", "[ACC] Fullscreen not found")
+        }
+        if (lower.startsWith("click ") || lower.startsWith("tap ") || lower.startsWith("dabao ")) {
+            val target = input.substringAfter(" ").trim()
+            if (acc != null && target.isNotEmpty()) {
+                updateHolo("ACTING", "$target tap kar rahi hoon...")
+                val ok = acc.clickByText(target)
+                return if (ok) {
+                    AgentReply("$target par tap kar diya hai.", "[ACC] Clicked $target")
+                } else {
+                    AgentReply("Screen par '$target' nahi mila.", "[ACC] Missing $target")
+                }
+            }
+            return AgentReply("Tap karne ke liye Accessibility Service ON karein.", "[ACC] Not connected")
+        }
+        if (lower.startsWith("type ") || lower.startsWith("likho ")) {
+            val textToType = input.substringAfter(" ").trim()
+            if (acc != null && textToType.isNotEmpty()) {
+                updateHolo("ACTING", "Type kar rahi hoon: $textToType")
+                val ok = acc.typeText(textToType)
+                return if (ok) {
+                    AgentReply("Type kar diya hai: $textToType", "[ACC] Typed text")
+                } else {
+                    AgentReply("Koi input box active nahi mila.", "[ACC] No input box")
+                }
+            }
+            return AgentReply("Type karne ke liye Accessibility Service ON karein.", "[ACC] Not connected")
+        }
+        if (lower.contains("scroll down") || lower.contains("neeche scroll") || lower.contains("niche scroll")) {
+            if (acc != null) {
+                val dm = context.resources.displayMetrics
+                acc.swipe(dm.widthPixels / 2f, dm.heightPixels * 0.72f, dm.widthPixels / 2f, dm.heightPixels * 0.28f)
+                updateHolo("ACTING", "Neeche scroll kar rahi hoon...")
+                return AgentReply("Neeche scroll kar diya hai.", "[ACC] Scroll down")
+            }
+            return AgentReply("Scroll karne ke liye Accessibility Service ON karein.", "[ACC] Not connected")
+        }
+        if (lower.contains("scroll up") || lower.contains("upar scroll")) {
+            if (acc != null) {
+                val dm = context.resources.displayMetrics
+                acc.swipe(dm.widthPixels / 2f, dm.heightPixels * 0.28f, dm.widthPixels / 2f, dm.heightPixels * 0.72f)
+                updateHolo("ACTING", "Upar scroll kar rahi hoon...")
+                return AgentReply("Upar scroll kar diya hai.", "[ACC] Scroll up")
+            }
+            return AgentReply("Scroll karne ke liye Accessibility Service ON karein.", "[ACC] Not connected")
+        }
+        if (lower.contains("screen par kya hai") || lower.contains("read screen")) {
+            if (acc != null) {
+                val summary = acc.readScreenSummary(15)
+                return AgentReply("Screen par yeh nazar aa raha hai:\n$summary", "[ACC] Read screen")
+            }
+            return AgentReply("Screen read karne ke liye Accessibility Service ON karein.", "[ACC] Not connected")
+        }
+
         // 1. Memory save command (works offline)
         if (lower.startsWith("yaad rakho ") || lower.startsWith("save karo ") || lower.startsWith("remember ") || lower.startsWith("یاد رکھو ")) {
             val content = input
@@ -289,6 +391,7 @@ val emotion: SoulEmotion = SoulEmotion.CARING
                 .replace("khol do", "").replace("kholo", "").replace("chalao", "").replace("کھولو", "").replace("چلاؤ", "").replace("اوپن", "")
                 .trim()
             if (appName.isNotEmpty() && launchAppByName(appName)) {
+                updateHolo("ACTING", "$appName khol rahi hoon...")
                 return AgentReply("Ji, $appName khol rahi hoon!", "[EXEC] Launched $appName", speakText = "جی، $appName کھول رہی ہوں!", emotion = SoulEmotion.HAPPY)
             }
         }
@@ -307,6 +410,7 @@ val emotion: SoulEmotion = SoulEmotion.CARING
             val query = input.substringAfter(" ").trim()
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=${Uri.encode(query)}"))
             openIntent(intent)
+            updateHolo("ACTING", "Google par $query search kar rahi hoon...")
             return AgentReply("Google par $query search kar raha hoon.", "[WEB] Search opened")
         }
 
