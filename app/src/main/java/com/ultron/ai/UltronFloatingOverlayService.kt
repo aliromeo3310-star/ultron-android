@@ -470,6 +470,18 @@ class UltronFloatingOverlayService : Service() {
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 
+    private fun speakLive(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty() || !ttsReady || tts == null) return
+        mainHandler.post {
+            try {
+                unmuteRecognizerBeep()
+                tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "ultron_live_${System.currentTimeMillis()}")
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun handleVoiceCommand(command: String) {
         if (command.isBlank()) return
         isExecutingCommand = true
@@ -482,49 +494,68 @@ class UltronFloatingOverlayService : Service() {
             var displayAfter = ""
             var speakAfter = ""
             try {
-                val lower = command.lowercase(Locale.getDefault())
-                val isMultiStep = listOf(
-                    "whatsapp", "msg", "message", "bhejo", "youtube", "chrome",
-                    "search", "play", "send", "type", "likho", "click", "tap",
-                    "واٹس ایپ", "میسج", "میسجز", "بھیجو", "لکھو", "یوٹیوب",
-                    "کروم", "سرچ", "چلاؤ", "کھولو", "کال", "کلک"
-                ).any { lower.contains(it) }
-
                 val acc = UltronAccessibilityService.instance
-                if (UltronAccessibilityService.isConnected && acc != null && isMultiStep) {
+                if (UltronAccessibilityService.isConnected && acc != null) {
                     val history = mutableListOf<String>()
                     var finalStatus = "Kaam complete ho gaya."
-                    for (stepIndex in 1..6) {
+                    var handledAsChat = false
+                    var lastSpokenStep = ""
+
+                    for (stepIndex in 1..16) {
                         val currentPkg = acc.getCurrentPackageName().orEmpty()
-                        val screen = acc.readScreenSummary(45)
+                        val screen = acc.readScreenSummary(60)
                         val action = agentEngine.decideNextScreenAction(command, currentPkg, screen, history)
                         if (action == null) {
                             if (stepIndex == 1) {
-                                val fallback = agentEngine.processCommand(command, UltronPrefs.getSoulMode(this@UltronFloatingOverlayService), UltronPrefs.loadMemories(this@UltronFloatingOverlayService))
+                                val fallback = agentEngine.processCommand(
+                                    command,
+                                    UltronPrefs.getSoulMode(this@UltronFloatingOverlayService),
+                                    UltronPrefs.loadMemories(this@UltronFloatingOverlayService)
+                                )
                                 finalStatus = fallback.text
                                 speakAfter = fallback.speakText
+                                handledAsChat = true
                             }
                             break
                         }
+
+                        if (action.action == "chat") {
+                            val reply = agentEngine.processCommand(
+                                command,
+                                UltronPrefs.getSoulMode(this@UltronFloatingOverlayService),
+                                UltronPrefs.loadMemories(this@UltronFloatingOverlayService)
+                            )
+                            finalStatus = reply.text
+                            speakAfter = reply.speakText.ifBlank { reply.text }
+                            handledAsChat = true
+                            break
+                        }
+
+                        if (action.action == "done") {
+                            finalStatus = action.status
+                            speakAfter = action.status
+                            break
+                        }
+
                         finalStatus = action.status
                         withContext(Dispatchers.Main) {
                             applyState("ACTING", action.status)
                         }
-                        history.add("${action.action}:${action.value}")
+                        if (stepIndex == 1) {
+                            val ack = if (action.status.isNotBlank()) "Thik hai, ${action.status}" else "Thik hai"
+                            speakLive(ack)
+                            lastSpokenStep = action.status
+                        } else if (action.status.isNotBlank() && action.status != lastSpokenStep) {
+                            speakLive(action.status)
+                            lastSpokenStep = action.status
+                        }
 
-                        when (action.action) {
-                            "open_app" -> {
-                                val opened = acc.openApp(action.value) || launchAppByName(action.value)
-                                if (!opened) {
-                                    finalStatus = "${action.value} open nahi ho saki."
-                                }
-                            }
-                            "click" -> {
-                                acc.clickByText(action.value)
-                            }
-                            "type" -> {
-                                acc.typeText(action.value)
-                            }
+                        val ok = when (action.action) {
+                            "open_app" -> acc.openApp(action.value) || launchAppByName(action.value)
+                            "click" -> acc.clickByText(action.value)
+                            "tap_xy" -> acc.tapXY(action.value)
+                            "type" -> acc.typeText(action.value)
+                            "press_enter" -> acc.submitInput()
                             "scroll_down" -> {
                                 val dm = resources.displayMetrics
                                 acc.swipe(dm.widthPixels / 2f, dm.heightPixels * 0.72f, dm.widthPixels / 2f, dm.heightPixels * 0.28f)
@@ -533,20 +564,31 @@ class UltronFloatingOverlayService : Service() {
                                 val dm = resources.displayMetrics
                                 acc.swipe(dm.widthPixels / 2f, dm.heightPixels * 0.28f, dm.widthPixels / 2f, dm.heightPixels * 0.72f)
                             }
-                            "back" -> {
-                                acc.goBack()
-                            }
-                            "open_url" -> {
-                                acc.openUrl(action.value)
-                            }
-                            "done" -> {
-                                break
-                            }
+                            "back" -> acc.goBack()
+                            "home" -> acc.goHome()
+                            "open_url" -> acc.openUrl(action.value)
+                            "wait" -> true
+                            else -> false
                         }
-                        delay(1400L)
+
+                        history.add("${action.action}:${action.value}=${if (ok) "OK" else "FAILED"}")
+                        if (!ok && action.action == "open_app") {
+                            finalStatus = "${action.value} open nahi ho saki."
+                        }
+
+                        val waitMs = when (action.action) {
+                            "open_app", "open_url" -> 2200L
+                            "wait" -> 1800L
+                            "back", "home" -> 1200L
+                            else -> 1300L
+                        }
+                        delay(waitMs)
                     }
                     displayAfter = finalStatus
                     if (speakAfter.isBlank()) speakAfter = finalStatus
+                    if (!handledAsChat && speakAfter == lastSpokenStep) {
+                        speakAfter = ""
+                    }
                 } else {
                     val reply = agentEngine.processCommand(
                         command,
@@ -564,12 +606,18 @@ class UltronFloatingOverlayService : Service() {
                     applyState("ACTING", displayAfter)
                     isExecutingCommand = false
                     if (isSessionActive) {
-                        speakAndThen(speakAfter) {
-                            if (isSessionActive && !isExecutingCommand) {
-                                applyState("LISTENING", displayAfter)
-                                resetSilenceTimer()
-                                scheduleNextListen(500L)
+                        if (speakAfter.isNotBlank()) {
+                            speakAndThen(speakAfter) {
+                                if (isSessionActive && !isExecutingCommand) {
+                                    applyState("LISTENING", displayAfter)
+                                    resetSilenceTimer()
+                                    scheduleNextListen(500L)
+                                }
                             }
+                        } else {
+                            applyState("LISTENING", displayAfter)
+                            resetSilenceTimer()
+                            scheduleNextListen(1000L)
                         }
                     }
                 }
@@ -577,6 +625,7 @@ class UltronFloatingOverlayService : Service() {
         }
     }
 
+    
     private fun launchAppByName(target: String): Boolean {
         return try {
             val clean = target.trim().lowercase(Locale.getDefault())
