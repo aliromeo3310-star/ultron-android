@@ -5,12 +5,17 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -34,12 +39,71 @@ class UltronWakeService : Service() {
     private var isListening = false
     private var isRunning = false
     private var isPaused = false
+    private var isScreenOff = false
     private var lastWakeLaunchMs = 0L
+    private var beepMuted = false
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+    private val audioManager by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    private val powerManager by lazy { getSystemService(Context.POWER_SERVICE) as PowerManager }
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    isScreenOff = true
+                    mainHandler.removeCallbacksAndMessages(null)
+                    stopWakeListening()
+                    updateNotification("Paused while screen is off")
+                }
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                    isScreenOff = false
+                    if (isRunning && !isPaused) {
+                        updateNotification("Listening for \"Ultron\"...")
+                        scheduleRestart(600L)
+                    }
+                }
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannels()
+        isScreenOff = !powerManager.isInteractive
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(screenReceiver, filter)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun muteRecognizerBeep() {
+        if (beepMuted) return
+        try {
+            audioManager.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0)
+            audioManager.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0)
+            beepMuted = true
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun unmuteRecognizerBeep() {
+        if (!beepMuted) return
+        try {
+            audioManager.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_UNMUTE, 0)
+            audioManager.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0)
+        } catch (_: Exception) {
+        } finally {
+            beepMuted = false
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -59,23 +123,24 @@ class UltronWakeService : Service() {
             }
             ACTION_RESUME -> {
                 isPaused = false
-                if (isRunning) {
+                if (isRunning && !isScreenOff) {
                     updateNotification("Listening for \"Ultron\"...")
-                    startWakeListening()
+                    scheduleRestart(500L)
                 }
             }
             else -> {
                 isRunning = true
                 isPaused = false
+                isScreenOff = !powerManager.isInteractive
                 startForeground(NOTIF_ID, buildNotification("Ultron listening in background — say Ultron"))
-                startWakeListening()
+                if (!isScreenOff) startWakeListening()
             }
         }
         return START_STICKY
     }
 
     private fun startWakeListening() {
-        if (!isRunning || isPaused || isListening) return
+        if (!isRunning || isPaused || isScreenOff || isListening) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             updateNotification("Speech recognizer unavailable")
             return
@@ -100,16 +165,20 @@ class UltronWakeService : Service() {
             )
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
         }
 
         isListening = true
+        muteRecognizerBeep()
         try {
             recognizer?.startListening(intent)
         } catch (_: Exception) {
             isListening = false
-            stopWakeListening()
-            updateNotification("Mic retry in 2s...")
-            if (!isPaused) scheduleRestart(2000L)
+            destroyRecognizer()
+            unmuteRecognizerBeep()
+            updateNotification("Mic retry in 2.5s...")
+            if (!isPaused && !isScreenOff) scheduleRestart(2500L)
         }
     }
 
@@ -156,13 +225,13 @@ class UltronWakeService : Service() {
             }
         } catch (_: Exception) {
             isPaused = false
-            if (isRunning) scheduleRestart(2000L)
+            if (isRunning && !isScreenOff) scheduleRestart(2000L)
         }
     }
 
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
-            if (!isPaused) updateNotification("Listening for \"Ultron\"...")
+            if (!isPaused && !isScreenOff) updateNotification("Listening for \"Ultron\"...")
         }
 
         override fun onBeginningOfSpeech() {}
@@ -175,13 +244,22 @@ class UltronWakeService : Service() {
 
         override fun onError(error: Int) {
             isListening = false
-            stopWakeListening()
-            if (isPaused) return
+            if (isPaused || isScreenOff) {
+                stopWakeListening()
+                return
+            }
+            val fatal = error != SpeechRecognizer.ERROR_NO_MATCH &&
+                error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+            if (fatal) {
+                destroyRecognizer()
+            } else {
+                try { recognizer?.cancel() } catch (_: Exception) {}
+            }
             val delay = when (error) {
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 6000L
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 4500L
                 SpeechRecognizer.ERROR_NO_MATCH,
-                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 4000L
-                else -> 5000L
+                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 1800L
+                else -> 3500L
             }
             scheduleRestart(delay)
         }
@@ -190,7 +268,7 @@ class UltronWakeService : Service() {
             isListening = false
             val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             handleWakePhrase(matches?.firstOrNull())
-            if (!isPaused) scheduleRestart(2500L)
+            if (!isPaused && !isScreenOff) scheduleRestart(1200L)
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
@@ -202,21 +280,27 @@ class UltronWakeService : Service() {
     }
 
     private fun scheduleRestart(delayMs: Long) {
-        if (!isRunning || isPaused) return
+        if (!isRunning || isPaused || isScreenOff) return
         mainHandler.removeCallbacksAndMessages(null)
         mainHandler.postDelayed({
-            if (isRunning && !isPaused) startWakeListening()
+            if (isRunning && !isPaused && !isScreenOff) startWakeListening()
         }, delayMs)
     }
 
-    private fun stopWakeListening() {
-        isListening = false
+    private fun destroyRecognizer() {
         try {
             recognizer?.stopListening()
+            recognizer?.cancel()
             recognizer?.destroy()
         } catch (_: Exception) {
         }
         recognizer = null
+    }
+
+    private fun stopWakeListening() {
+        isListening = false
+        destroyRecognizer()
+        unmuteRecognizerBeep()
     }
 
     private fun updateNotification(text: String) {
@@ -278,6 +362,7 @@ class UltronWakeService : Service() {
     override fun onDestroy() {
         isRunning = false
         mainHandler.removeCallbacksAndMessages(null)
+        try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
         stopWakeListening()
         super.onDestroy()
     }
