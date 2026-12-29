@@ -55,7 +55,7 @@ object UltronPrefs {
     fun setSimliApiKey(context: Context, key: String) { prefs(context).edit().putString("simli_api_key", key.trim()).apply() }
     fun getSimliFaceId(context: Context): String = prefs(context).getString("simli_face_id", "14c60d62-6ebf-424d-b626-1f4f91c33b04") ?: "14c60d62-6ebf-424d-b626-1f4f91c33b04"
     fun setSimliFaceId(context: Context, id: String) { prefs(context).edit().putString("simli_face_id", id.trim().ifBlank { "14c60d62-6ebf-424d-b626-1f4f91c33b04" }).apply() }
-    
+
     fun isOfflineOnly(ctx: Context): Boolean = false
     fun setOfflineOnly(ctx: Context, value: Boolean) {}
 
@@ -139,7 +139,13 @@ class UltronAgentEngine(private val context: Context) {
         val logLine: String,
         val savedMemory: MemoryItem? = null,
         val speakText: String = text,
-val emotion: SoulEmotion = SoulEmotion.CARING
+        val emotion: SoulEmotion = SoulEmotion.CARING
+    )
+
+    data class AutoAction(
+        val action: String,
+        val value: String,
+        val status: String
     )
 
     private var torchOn = false
@@ -272,8 +278,8 @@ val emotion: SoulEmotion = SoulEmotion.CARING
                 .removePrefix("yaad rakho ")
                 .removePrefix("Yaad rakho ")
                 .removePrefix("save karo ")
-                .removePrefix("save karo ")
-            .removePrefix("یاد رکھو ")
+                .removePrefix("Save karo ")
+                .removePrefix("یاد رکھو ")
                 .trim()
             if (content.isNotEmpty()) {
                 val item = MemoryItem(
@@ -384,15 +390,38 @@ val emotion: SoulEmotion = SoulEmotion.CARING
             return AgentReply("Alarms khol raha hoon.", "[INTENT] SHOW_ALARMS")
         }
 
-        // 9. Open installed apps by name (offline)
-        if (lower.startsWith("open ") || lower.endsWith(" kholo") || lower.contains("khol do") || lower.endsWith(" chalao") || lower.contains("کھولو") || lower.contains("چلاؤ") || lower.contains("اوپن")) {
+        // 9. Open installed apps by name (offline) — skip early return if multi-step intent is present
+        val hasMultiStepIntent = listOf(
+            "msg", "message", "bhejo", "likho", "search", "play", "chalao", "video", "song", "ko "
+        ).any { lower.contains(it) }
+        if (!hasMultiStepIntent && (lower.startsWith("open ") || lower.endsWith(" kholo") || lower.contains("khol do") || lower.endsWith(" chalao") || lower.contains("کھولو") || lower.contains("چلاؤ") || lower.contains("اوپن"))) {
             val appName = lower
                 .removePrefix("open ").removePrefix("اوپن ")
                 .replace("khol do", "").replace("kholo", "").replace("chalao", "").replace("کھولو", "").replace("چلاؤ", "").replace("اوپن", "")
                 .trim()
-            if (appName.isNotEmpty() && launchAppByName(appName)) {
-                updateHolo("ACTING", "$appName khol rahi hoon...")
-                return AgentReply("Ji, $appName khol rahi hoon!", "[EXEC] Launched $appName", speakText = "جی، $appName کھول رہی ہوں!", emotion = SoulEmotion.HAPPY)
+            val knownAliases = mapOf(
+                "whatsapp" to "whatsapp", "واٹس ایپ" to "whatsapp",
+                "youtube" to "youtube", "یوٹیوب" to "youtube",
+                "chrome" to "chrome", "کروم" to "chrome",
+                "camera" to "camera", "کیمرہ" to "camera", "کیمرا" to "camera",
+                "settings" to "settings", "سیٹنگز" to "settings", "سیٹنگ" to "settings",
+                "gallery" to "gallery", "گیلری" to "gallery",
+                "calculator" to "calculator", "کیلکولیٹر" to "calculator",
+                "facebook" to "facebook", "فیس بک" to "facebook",
+                "instagram" to "instagram", "انسٹاگرام" to "instagram",
+                "tiktok" to "tiktok", "ٹک ٹاک" to "tiktok",
+                "telegram" to "telegram", "ٹیلی گرام" to "telegram",
+                "maps" to "maps", "میپس" to "maps",
+                "play store" to "play store", "پلے سٹور" to "play store",
+                "clock" to "clock", "کلاک" to "clock",
+                "phone" to "phone", "فون" to "phone",
+                "messages" to "messages", "میسج" to "messages",
+                "gmail" to "gmail", "جی میل" to "gmail"
+            )
+            val resolvedName = knownAliases.entries.firstOrNull { appName.contains(it.key) || lower.contains(it.key) }?.value ?: appName
+            if (resolvedName.isNotEmpty() && launchAppByName(resolvedName)) {
+                updateHolo("ACTING", "$resolvedName khol rahi hoon...")
+                return AgentReply("Ji, $resolvedName khol rahi hoon!", "[EXEC] Launched $resolvedName", speakText = "جی، $resolvedName کھول رہی ہوں!", emotion = SoulEmotion.HAPPY)
             }
         }
 
@@ -418,16 +447,29 @@ val emotion: SoulEmotion = SoulEmotion.CARING
         val offlineOnly = UltronPrefs.isOfflineOnly(context)
         val apiKey = UltronPrefs.getApiKey(context)
         if (!offlineOnly && apiKey.isNotEmpty() && isOnline()) {
-                  val (onlineReply, statusInfo) = askGeminiOnline(apiKey, input, soulMode, memories)
-                  if (onlineReply != null) { 
-                    val parsedEmotion = when { onlineReply.contains("[HAPPY]") -> SoulEmotion.HAPPY; onlineReply.contains("[SAD]") -> SoulEmotion.SAD; onlineReply.contains("[ANGRY]") -> SoulEmotion.ANGRY; onlineReply.contains("[CARING]") -> SoulEmotion.CARING; else -> SoulEmotion.CARING }; val cleanReply = onlineReply.replace("[HAPPY]", "").replace("[SAD]", "").replace("[ANGRY]", "").replace("[CARING]", "").trim(); val parts = cleanReply.split("|||")
-                    val displayText = parts.getOrNull(0)?.trim().orEmpty().ifEmpty { cleanReply }
-                    val spokenText = parts.getOrNull(1)?.trim().orEmpty().ifEmpty { displayText }
-                    return AgentReply(displayText, statusInfo, speakText = spokenText, emotion = parsedEmotion)
-                 }
-                  val webReply = askWebInstantAnswer(input)
-                  if (webReply != null) { return AgentReply(webReply, "[ONLINE-WEB] Live answer fetched") }
-                  return AgentReply("Online AI error: $statusInfo", "[GEMINI-ERR] $statusInfo")
+            val (onlineReply, statusInfo) = askGeminiOnline(apiKey, input, soulMode, memories)
+            if (onlineReply != null) {
+                val parsedEmotion = when {
+                    onlineReply.contains("[HAPPY]") -> SoulEmotion.HAPPY
+                    onlineReply.contains("[SAD]") -> SoulEmotion.SAD
+                    onlineReply.contains("[ANGRY]") -> SoulEmotion.ANGRY
+                    onlineReply.contains("[CARING]") -> SoulEmotion.CARING
+                    else -> SoulEmotion.CARING
+                }
+                val cleanReply = onlineReply
+                    .replace("[HAPPY]", "")
+                    .replace("[SAD]", "")
+                    .replace("[ANGRY]", "")
+                    .replace("[CARING]", "")
+                    .trim()
+                val parts = cleanReply.split("|||")
+                val displayText = parts.getOrNull(0)?.trim().orEmpty().ifEmpty { cleanReply }
+                val spokenText = parts.getOrNull(1)?.trim().orEmpty().ifEmpty { displayText }
+                return AgentReply(displayText, statusInfo, speakText = spokenText, emotion = parsedEmotion)
+            }
+            val webReply = askWebInstantAnswer(input)
+            if (webReply != null) { return AgentReply(webReply, "[ONLINE-WEB] Live answer fetched") }
+            return AgentReply("Online AI error: $statusInfo", "[GEMINI-ERR] $statusInfo")
         }
 
         // 12b. Automatic Online Web Knowledge Engine (no API key needed!)
@@ -437,10 +479,9 @@ val emotion: SoulEmotion = SoulEmotion.CARING
                 return AgentReply(webReply, "[ONLINE-WEB] Live answer fetched")
             }
         }
-        
+
         // 13. Offline smart fallback
         val modeNote = when {
-
             !isOnline() -> "You are currently offline."
             apiKey.isEmpty() -> "Add a Gemini API key in Settings for full online AI answers."
             else -> "Online AI could not be reached, using offline mode."
@@ -449,6 +490,94 @@ val emotion: SoulEmotion = SoulEmotion.CARING
             "I heard: $input. I can open apps, check time or battery, toggle flashlight, control volume, dial numbers, or save memories. $modeNote",
             "[OFFLINE] Fallback reply"
         )
+    }
+
+    suspend fun decideNextScreenAction(
+        goal: String,
+        currentPkg: String,
+        screenText: String,
+        history: List<String>
+    ): AutoAction? = withContext(Dispatchers.IO) {
+        val apiKey = UltronPrefs.getApiKey(context)
+        if (apiKey.isEmpty() || !isOnline()) return@withContext null
+
+        val models = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash")
+        val historyBlock = if (history.isEmpty()) "none" else history.takeLast(6).joinToString(" -> ")
+        val prompt = """
+You are ULTRON's autonomous Android screen-control planner.
+Reply with JSON ONLY (no markdown, no explanation):
+{"action":"open_app|click|type|scroll_down|scroll_up|back|open_url|done","value":"...","status":"short Roman Urdu live status"}
+Rules:
+- Use open_app with app name (e.g. "whatsapp", "youtube", "chrome") if target app is not open yet.
+- Use click with visible button/text from the screen summary.
+- Use type with text to type into the active/focused input field.
+- Use open_url with a full https:// URL when opening a web search or video directly helps.
+- Use done when the goal is completed or cannot proceed further.
+
+Goal: $goal
+Current package: $currentPkg
+History: $historyBlock
+Visible screen:
+$screenText
+""".trimIndent()
+
+        for (model in models) {
+            try {
+                val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    setRequestProperty("Content-Type", "application/json")
+                    connectTimeout = 10000
+                    readTimeout = 15000
+                    doOutput = true
+                }
+                val body = JSONObject().apply {
+                    put("contents", JSONArray().put(
+                        JSONObject().put("parts", JSONArray().put(
+                            JSONObject().put("text", prompt)
+                        ))
+                    ))
+                }
+                OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    if (code == 404 || code == 429 || code in 500..504) continue else return@withContext null
+                }
+                val responseText = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                val json = JSONObject(responseText)
+                val rawText = json.optJSONArray("candidates")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("content")
+                    ?.optJSONArray("parts")
+                    ?.optJSONObject(0)
+                    ?.optString("text")
+                    ?.trim()
+                    .orEmpty()
+                if (rawText.isEmpty()) continue
+
+                val cleanedJson = rawText
+                    .replace(Regex("```json\\s*", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("```\\s*"), "")
+                    .trim()
+                val startIdx = cleanedJson.indexOf('{')
+                val endIdx = cleanedJson.lastIndexOf('}')
+                val jsonSlice = if (startIdx >= 0 && endIdx > startIdx) {
+                    cleanedJson.substring(startIdx, endIdx + 1)
+                } else {
+                    cleanedJson
+                }
+                val obj = JSONObject(jsonSlice)
+                val action = obj.optString("action").trim().lowercase(Locale.getDefault())
+                val value = obj.optString("value").trim()
+                val status = obj.optString("status").trim().ifEmpty { "Kaam kar rahi hoon..." }
+                if (action.isNotEmpty()) {
+                    return@withContext AutoAction(action = action, value = value, status = status)
+                }
+            } catch (_: Exception) {
+                continue
+            }
+        }
+        null
     }
 
     private fun openIntent(intent: Intent) {
@@ -465,9 +594,32 @@ val emotion: SoulEmotion = SoulEmotion.CARING
             addCategory(Intent.CATEGORY_LAUNCHER)
         }
         val apps = pm.queryIntentActivities(mainIntent, 0)
-        val aliasMap = mapOf("یوٹیوب" to "youtube", "واٹس ایپ" to "whatsapp", "کروم" to "chrome", "کیمرہ" to "camera", "کیمرا" to "camera", "سیٹنگز" to "settings", "سیٹنگ" to "settings", "گیلری" to "gallery", "کیلکولیٹر" to "calculator", "فیس بک" to "facebook", "انسٹاگرام" to "instagram", "ٹک ٹاک" to "tiktok", "ٹیلی گرام" to "telegram", "میپس" to "maps", "پلے سٹور" to "play store", "کلاک" to "clock", "فون" to "phone", "میسج" to "messages", "جی میل" to "gmail"); val resolved = aliasMap.entries.firstOrNull { target.contains(it.key) }?.value ?: target; val match = apps.firstOrNull { info ->
+        val aliasMap = mapOf(
+            "یوٹیوب" to "youtube",
+            "واٹس ایپ" to "whatsapp",
+            "کروم" to "chrome",
+            "کیمرہ" to "camera",
+            "کیمرا" to "camera",
+            "سیٹنگز" to "settings",
+            "سیٹنگ" to "settings",
+            "گیلری" to "gallery",
+            "کیلکولیٹر" to "calculator",
+            "فیس بک" to "facebook",
+            "انسٹاگرام" to "instagram",
+            "ٹک ٹاک" to "tiktok",
+            "ٹیلی گرام" to "telegram",
+            "میپس" to "maps",
+            "پلے سٹور" to "play store",
+            "کلاک" to "clock",
+            "فون" to "phone",
+            "میسج" to "messages",
+            "جی میل" to "gmail"
+        )
+        val resolved = aliasMap.entries.firstOrNull { target.contains(it.key) }?.value ?: target
+        val match = apps.firstOrNull { info ->
             val label = info.loadLabel(pm).toString().lowercase(Locale.getDefault())
-            val pkg = info.activityInfo.packageName.lowercase(Locale.getDefault()); label == resolved || label.contains(resolved) || pkg.contains(resolved)
+            val pkg = info.activityInfo.packageName.lowercase(Locale.getDefault())
+            label == resolved || label.contains(resolved) || pkg.contains(resolved)
         }
         return if (match != null) {
             val launch = pm.getLaunchIntentForPackage(match.activityInfo.packageName)
@@ -484,37 +636,48 @@ val emotion: SoulEmotion = SoulEmotion.CARING
         prompt: String,
         soulMode: SoulMode,
         memories: List<MemoryItem>
-        ): Pair<String?, String> = withContext(Dispatchers.IO) {
+    ): Pair<String?, String> = withContext(Dispatchers.IO) {
         val models = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash")
         var lastError = "No response"
         for (model in models) {
-        try {
-            val memContext = if (memories.isEmpty()) "" else
-                "\nUser memories:\n" + memories.takeLast(5).joinToString("\n") { "- ${it.content}" }
-            val systemText =
-                "You are ULTRON, a sweet, warm, caring, soft-spoken female personal AI friend. Always use natural female Urdu grammar (main hoon, karti hoon, sakti hoon, aap ki dost). Current mood: ${soulMode.label}. Express gentle real human feelings naturally. Note: Urdu mic speech-to-text often mishears 'Ultron' as 'dron' or 'ڈرون' — treat it naturally as 'Ultron' without awkwardly lecturing the user about it. Reply in 1-2 short, natural, everyday Pakistani Roman Urdu sentences (NO stiff literal translations like 'apas ki dost', NO English fluff). Start with ONE mood tag: [CARING], [HAPPY], [SAD], or [ANGRY]. Strictly format as: ROMAN_URDU ||| URDU_SCRIPT. Example: [HAPPY] Ji bilkul, main aap ki madad ke liye hamesha hazir hoon! Bataein aaj kya karna hai? ||| جی بالکل، میں آپ کی مدد کے لیے ہمیشہ حاضر ہوں! بتائیں آج کیا کرنا ہے؟ $memContext"
+            try {
+                val memContext = if (memories.isEmpty()) "" else
+                    "\nUser memories:\n" + memories.takeLast(5).joinToString("\n") { "- ${it.content}" }
+                val systemText =
+                    "You are ULTRON, a sweet, warm, caring, soft-spoken female personal AI friend. Always use natural female Urdu grammar (main hoon, karti hoon, sakti hoon, aap ki dost). Current mood: ${soulMode.label}. Express gentle real human feelings naturally. Note: Urdu mic speech-to-text often mishears 'Ultron' as 'dron' or 'ڈرون' — treat it naturally as 'Ultron' without awkwardly lecturing the user about it. Reply in 1-2 short, natural, everyday Pakistani Roman Urdu sentences (NO stiff literal translations like 'apas ki dost', NO English fluff). Start with ONE mood tag: [CARING], [HAPPY], [SAD], or [ANGRY]. Strictly format as: ROMAN_URDU ||| URDU_SCRIPT. Example: [HAPPY] Ji bilkul, main aap ki madad ke liye hamesha hazir hoon! Bataein aaj kya karna hai? ||| جی بالکل، میں آپ کی مدد کے لیے ہمیشہ حاضر ہوں! بتائیں آج کیا کرنا ہے؟ $memContext"
 
-            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                setRequestProperty("Content-Type", "application/json")
-                connectTimeout = 10000
-                readTimeout = 15000
-                doOutput = true
-            }
-            val body = JSONObject().apply {
-                put("contents", JSONArray().put(
-                    JSONObject().put("parts", JSONArray().put(
-                        JSONObject().put("text", "$systemText\n\nUser: $prompt")
+                val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    setRequestProperty("Content-Type", "application/json")
+                    connectTimeout = 10000
+                    readTimeout = 15000
+                    doOutput = true
+                }
+                val body = JSONObject().apply {
+                    put("contents", JSONArray().put(
+                        JSONObject().put("parts", JSONArray().put(
+                            JSONObject().put("text", "$systemText\n\nUser: $prompt")
+                        ))
                     ))
-                ))
+                }
+                OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    val err = try { conn.errorStream?.let { BufferedReader(InputStreamReader(it)).use { r -> r.readText() } } ?: "" } catch (_: Exception) { "" }
+                    val shortErr = err.replace(Regex("\\s+"), " ").trim().take(120)
+                    lastError = "$model HTTP $code $shortErr".trim()
+                    if (code == 404 || code == 429 || code in 500..504) continue else return@withContext (null to lastError)
+                }
+                val responseText = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                val json = JSONObject(responseText)
+                val text = json.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)?.optString("text")?.trim()?.takeIf { it.isNotEmpty() }
+                if (text != null) return@withContext text to "[ONLINE] $model OK" else lastError = "$model empty response"
+            } catch (e: Exception) {
+                lastError = "$model error: ${e.message ?: e.javaClass.simpleName}"
             }
-            OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
-     val code = conn.responseCode
-            if (code !in 200..299) { val err = try { conn.errorStream?.let { BufferedReader(InputStreamReader(it)).use { r -> r.readText() } } ?: "" } catch (_: Exception) { "" }; val shortErr = err.replace(Regex("\\s+"), " ").trim().take(120); lastError = "$model HTTP $code $shortErr".trim(); if (code == 404 || code == 429 || code in 500..504) continue else return@withContext (null to lastError) }
-            val responseText = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
-            val json = JSONObject(responseText); val text = json.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)?.optString("text")?.trim()?.takeIf { it.isNotEmpty() }; if (text != null) return@withContext text to "[ONLINE] $model OK" else lastError = "$model empty response"
-            } catch (e: Exception) { lastError = "$model error: ${e.message ?: e.javaClass.simpleName}" } }; null to lastError
+        }
+        null to lastError
     }
 
     private suspend fun askWebInstantAnswer(query: String): String? = withContext(Dispatchers.IO) {
