@@ -21,8 +21,14 @@ import android.graphics.PixelFormat
 import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.provider.Settings
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -34,6 +40,14 @@ import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.min
 
@@ -43,8 +57,10 @@ class UltronFloatingOverlayService : Service() {
         const val ACTION_SHOW = "com.ultron.ai.overlay.SHOW"
         const val ACTION_HIDE = "com.ultron.ai.overlay.HIDE"
         const val ACTION_UPDATE = "com.ultron.ai.overlay.UPDATE"
+        const val ACTION_START_SESSION = "com.ultron.ai.overlay.START_SESSION"
         const val EXTRA_STATE = "state"
         const val EXTRA_CAPTION = "caption"
+        const val EXTRA_PROMPT = "prompt"
 
         private const val CHANNEL_ID = "ultron_overlay_channel"
         private const val NOTIF_ID = 4102
@@ -83,6 +99,33 @@ class UltronFloatingOverlayService : Service() {
     }
 
     private lateinit var windowManager: WindowManager
+    private lateinit var agentEngine: UltronAgentEngine
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+    private val SILENCE_TIMEOUT_MS = 10_000L
+    private var lastActivityMs = 0L
+    private var isSessionActive = false
+    private var isExecutingCommand = false
+    private var isListening = false
+    private var sessionRecognizer: SpeechRecognizer? = null
+
+    private val silenceTimeoutRunnable = Runnable {
+        if (!isExecutingCommand && isSessionActive) {
+            closeSessionAndResumeWake()
+        }
+    }
+
+    private val restartListenRunnable = Runnable {
+        if (isSessionActive && !isExecutingCommand) {
+            if (System.currentTimeMillis() - lastActivityMs >= SILENCE_TIMEOUT_MS) {
+                closeSessionAndResumeWake()
+            } else {
+                startSessionListening()
+            }
+        }
+    }
+
     private var edgeGlowView: UltronEdgeGlowView? = null
     private var floatingRoot: LinearLayout? = null
     private var captionView: TextView? = null
@@ -101,6 +144,7 @@ class UltronFloatingOverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        agentEngine = UltronAgentEngine(this)
         createNotificationChannel()
     }
 
@@ -108,8 +152,7 @@ class UltronFloatingOverlayService : Service() {
         startForeground(NOTIF_ID, buildNotification())
         when (intent?.action) {
             ACTION_HIDE -> {
-                removeOverlays()
-                stopSelf()
+                closeSessionAndResumeWake()
                 return START_NOT_STICKY
             }
             ACTION_UPDATE -> {
@@ -117,6 +160,18 @@ class UltronFloatingOverlayService : Service() {
                 val stateStr = intent.getStringExtra(EXTRA_STATE) ?: "LISTENING"
                 val caption = intent.getStringExtra(EXTRA_CAPTION) ?: ""
                 applyState(stateStr, caption)
+            }
+            ACTION_START_SESSION -> {
+                ensureOverlays()
+                isSessionActive = true
+                resetSilenceTimer()
+                val initialPrompt = intent.getStringExtra(EXTRA_PROMPT)?.trim().orEmpty()
+                if (initialPrompt.isNotEmpty()) {
+                    handleVoiceCommand(initialPrompt)
+                } else {
+                    applyState("LISTENING", "Listening... bolo")
+                    startSessionListening()
+                }
             }
             else -> {
                 ensureOverlays()
@@ -128,7 +183,267 @@ class UltronFloatingOverlayService : Service() {
         return START_STICKY
     }
 
+    private fun resetSilenceTimer() {
+        lastActivityMs = System.currentTimeMillis()
+        mainHandler.removeCallbacks(silenceTimeoutRunnable)
+        mainHandler.postDelayed(silenceTimeoutRunnable, SILENCE_TIMEOUT_MS)
+    }
+
+    private fun startSessionListening() {
+        if (!isSessionActive || isExecutingCommand || isListening) return
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            applyState("LISTENING", "Mic unavailable")
+            return
+        }
+
+        mainHandler.post {
+            if (!isSessionActive || isExecutingCommand || isListening) return@post
+            try {
+                if (sessionRecognizer == null) {
+                    sessionRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+                        setRecognitionListener(sessionListener)
+                    }
+                }
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(
+                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                    )
+                    putExtra(
+                        RecognizerIntent.EXTRA_LANGUAGE,
+                        UltronPrefs.getLanguageTag(this@UltronFloatingOverlayService).let {
+                            if (it == "auto") Locale.getDefault().toLanguageTag() else it
+                        }
+                    )
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                }
+                isListening = true
+                applyState("LISTENING", "Listening...")
+                sessionRecognizer?.startListening(intent)
+            } catch (_: Exception) {
+                isListening = false
+                scheduleNextListen(1500L)
+            }
+        }
+    }
+
+    private fun stopSessionListening() {
+        isListening = false
+        mainHandler.removeCallbacks(restartListenRunnable)
+        try {
+            sessionRecognizer?.stopListening()
+            sessionRecognizer?.destroy()
+        } catch (_: Exception) {
+        }
+        sessionRecognizer = null
+    }
+
+    private fun scheduleNextListen(delayMs: Long) {
+        if (!isSessionActive || isExecutingCommand) return
+        if (System.currentTimeMillis() - lastActivityMs >= SILENCE_TIMEOUT_MS) {
+            closeSessionAndResumeWake()
+            return
+        }
+        mainHandler.removeCallbacks(restartListenRunnable)
+        mainHandler.postDelayed(restartListenRunnable, delayMs)
+    }
+
+    private val sessionListener = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {
+            if (isSessionActive && !isExecutingCommand) {
+                applyState("LISTENING", "Listening...")
+            }
+        }
+
+        override fun onBeginningOfSpeech() {
+            resetSilenceTimer()
+        }
+
+        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBufferReceived(buffer: ByteArray?) {}
+
+        override fun onEndOfSpeech() {
+            isListening = false
+        }
+
+        override fun onError(error: Int) {
+            isListening = false
+            if (!isSessionActive || isExecutingCommand) return
+            if (System.currentTimeMillis() - lastActivityMs >= SILENCE_TIMEOUT_MS) {
+                closeSessionAndResumeWake()
+            } else {
+                scheduleNextListen(1500L)
+            }
+        }
+
+        override fun onResults(results: Bundle?) {
+            isListening = false
+            val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+            val command = matches?.firstOrNull()?.trim().orEmpty()
+            if (command.isNotEmpty()) {
+                resetSilenceTimer()
+                handleVoiceCommand(command)
+            } else {
+                scheduleNextListen(1500L)
+            }
+        }
+
+        override fun onPartialResults(partialResults: Bundle?) {
+            val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+            val partial = matches?.firstOrNull()?.trim().orEmpty()
+            if (partial.isNotEmpty()) {
+                resetSilenceTimer()
+                applyState("LISTENING", partial)
+            }
+        }
+
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+    }
+
+    private fun handleVoiceCommand(command: String) {
+        if (command.isBlank()) return
+        isExecutingCommand = true
+        stopSessionListening()
+        mainHandler.removeCallbacks(silenceTimeoutRunnable)
+        applyState("ACTING", command)
+
+        serviceScope.launch {
+            try {
+                val lower = command.lowercase(Locale.getDefault())
+                val isMultiStep = listOf(
+                    "whatsapp", "msg", "message", "bhejo", "youtube", "chrome",
+                    "search", "play", "send", "type", "likho", "click", "tap"
+                ).any { lower.contains(it) }
+
+                val acc = UltronAccessibilityService.instance
+                if (UltronAccessibilityService.isConnected && acc != null && isMultiStep) {
+                    val history = mutableListOf<String>()
+                    var finalStatus = "Kaam complete ho gaya."
+                    for (stepIndex in 1..6) {
+                        val currentPkg = acc.getCurrentPackageName().orEmpty()
+                        val screen = acc.readScreenSummary(45)
+                        val action = agentEngine.decideNextScreenAction(command, currentPkg, screen, history)
+                        if (action == null) {
+                            if (stepIndex == 1) {
+                                val fallback = agentEngine.processCommand(command, SoulMode.values().first(), emptyList())
+                                finalStatus = fallback.text
+                            }
+                            break
+                        }
+                        finalStatus = action.status
+                        withContext(Dispatchers.Main) {
+                            applyState("ACTING", action.status)
+                        }
+                        history.add("${action.action}:${action.value}")
+
+                        when (action.action) {
+                            "open_app" -> {
+                                val opened = acc.openApp(action.value) || launchAppByName(action.value)
+                                if (!opened) {
+                                    finalStatus = "${action.value} open nahi ho saki."
+                                }
+                            }
+                            "click" -> {
+                                acc.clickByText(action.value)
+                            }
+                            "type" -> {
+                                acc.typeText(action.value)
+                            }
+                            "scroll_down" -> {
+                                val dm = resources.displayMetrics
+                                acc.swipe(dm.widthPixels / 2f, dm.heightPixels * 0.72f, dm.widthPixels / 2f, dm.heightPixels * 0.28f)
+                            }
+                            "scroll_up" -> {
+                                val dm = resources.displayMetrics
+                                acc.swipe(dm.widthPixels / 2f, dm.heightPixels * 0.28f, dm.widthPixels / 2f, dm.heightPixels * 0.72f)
+                            }
+                            "back" -> {
+                                acc.goBack()
+                            }
+                            "open_url" -> {
+                                acc.openUrl(action.value)
+                            }
+                            "done" -> {
+                                break
+                            }
+                        }
+                        delay(1400L)
+                    }
+                    withContext(Dispatchers.Main) {
+                        applyState("LISTENING", finalStatus)
+                    }
+                } else {
+                    val reply = agentEngine.processCommand(command, SoulMode.values().first(), emptyList())
+                    withContext(Dispatchers.Main) {
+                        applyState("LISTENING", reply.text)
+                    }
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    applyState("LISTENING", "Kuch masla aaya, dobara bolo.")
+                }
+            } finally {
+                withContext(Dispatchers.Main) {
+                    isExecutingCommand = false
+                    if (isSessionActive) {
+                        resetSilenceTimer()
+                        scheduleNextListen(1200L)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun launchAppByName(target: String): Boolean {
+        return try {
+            val clean = target.trim().lowercase(Locale.getDefault())
+            val pm = packageManager
+            val mainIntent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            }
+            val apps = pm.queryIntentActivities(mainIntent, 0)
+            val match = apps.firstOrNull { info ->
+                val label = info.loadLabel(pm).toString().lowercase(Locale.getDefault())
+                val pkg = info.activityInfo.packageName.lowercase(Locale.getDefault())
+                label == clean || label.contains(clean) || pkg.contains(clean)
+            }
+            if (match != null) {
+                val launch = pm.getLaunchIntentForPackage(match.activityInfo.packageName)
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(launch)
+                    true
+                } else false
+            } else false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun closeSessionAndResumeWake() {
+        isSessionActive = false
+        isExecutingCommand = false
+        mainHandler.removeCallbacksAndMessages(null)
+        stopSessionListening()
+        serviceScope.cancel()
+        removeOverlays()
+        try {
+            val resumeIntent = Intent(this, UltronWakeService::class.java).apply {
+                action = UltronWakeService.ACTION_RESUME
+            }
+            startService(resumeIntent)
+        } catch (_: Exception) {
+        }
+        stopSelf()
+    }
+
     override fun onDestroy() {
+        isSessionActive = false
+        isExecutingCommand = false
+        mainHandler.removeCallbacksAndMessages(null)
+        stopSessionListening()
+        serviceScope.cancel()
         removeOverlays()
         super.onDestroy()
     }
@@ -193,8 +508,7 @@ class UltronFloatingOverlayService : Service() {
                 gravity = Gravity.CENTER
                 setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
                 setOnClickListener {
-                    removeOverlays()
-                    stopSelf()
+                    closeSessionAndResumeWake()
                 }
             }
 
