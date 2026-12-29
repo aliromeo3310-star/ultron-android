@@ -21,8 +21,8 @@ class UltronWakeService : Service() {
     companion object {
         const val ACTION_START = "com.ultron.ai.action.START_WAKE"
         const val ACTION_STOP = "com.ultron.ai.action.STOP_WAKE"
-const val ACTION_PAUSE = "com.ultron.ai.action.PAUSE_WAKE"
-const val ACTION_RESUME = "com.ultron.ai.action.RESUME_WAKE"
+        const val ACTION_PAUSE = "com.ultron.ai.action.PAUSE_WAKE"
+        const val ACTION_RESUME = "com.ultron.ai.action.RESUME_WAKE"
         const val EXTRA_WAKE_PROMPT = "extra_wake_prompt"
         private const val CHANNEL_ID = "ultron_wake_channel"
         private const val POPUP_CHANNEL_ID = "ultron_popup_channel"
@@ -59,10 +59,14 @@ const val ACTION_RESUME = "com.ultron.ai.action.RESUME_WAKE"
             }
             ACTION_RESUME -> {
                 isPaused = false
-                if (isRunning) startWakeListening()
+                if (isRunning) {
+                    updateNotification("Listening for \"Ultron\"...")
+                    startWakeListening()
+                }
             }
             else -> {
                 isRunning = true
+                isPaused = false
                 startForeground(NOTIF_ID, buildNotification("Ultron listening in background — say Ultron"))
                 startWakeListening()
             }
@@ -88,7 +92,12 @@ const val ACTION_RESUME = "com.ultron.ai.action.RESUME_WAKE"
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
             )
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, UltronPrefs.getLanguageTag(this@UltronWakeService).let { if (it == "auto") java.util.Locale.getDefault().toLanguageTag() else it })
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE,
+                UltronPrefs.getLanguageTag(this@UltronWakeService).let {
+                    if (it == "auto") java.util.Locale.getDefault().toLanguageTag() else it
+                }
+            )
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
         }
@@ -100,7 +109,7 @@ const val ACTION_RESUME = "com.ultron.ai.action.RESUME_WAKE"
             isListening = false
             stopWakeListening()
             updateNotification("Mic retry in 2s...")
-            scheduleRestart(2000L)
+            if (!isPaused) scheduleRestart(2000L)
         }
     }
 
@@ -117,60 +126,43 @@ const val ACTION_RESUME = "com.ultron.ai.action.RESUME_WAKE"
         lastWakeLaunchMs = now
 
         val cleanedPrompt = cleanSpoken
-            .replace(Regex("(?i)\\b(ultron|altron|oltron|ultran|tron)\\b"), "").replace("الٹرون", "").replace("ٹرون", "").replace("ولٹرون", "")
+            .replace(Regex("(?i)\\b(ultron|altron|oltron|ultran|tron)\\b"), "")
+            .replace("الٹرون", "")
+            .replace("ٹرون", "")
+            .replace("ولٹرون", "")
             .trim()
             .ifEmpty { "ultron" }
 
+        isPaused = true
+        mainHandler.removeCallbacksAndMessages(null)
         stopWakeListening()
-        launchHackerPopup(cleanedPrompt)
-        scheduleRestart(3500L)
+        updateNotification("Ultron active in corner overlay")
+        launchCornerOverlaySession(cleanedPrompt)
     }
 
-    private fun launchHackerPopup(prompt: String) {
-        try {
-            UltronFloatingOverlayService.start(
-                this,
-                if (prompt == "ultron") "Listening..." else "Sun liya: $prompt",
-                "LISTENING"
+    private fun launchCornerOverlaySession(prompt: String) {
+        val overlayIntent = Intent(this, UltronFloatingOverlayService::class.java).apply {
+            action = UltronFloatingOverlayService.ACTION_START_SESSION
+            putExtra(
+                UltronFloatingOverlayService.EXTRA_PROMPT,
+                if (prompt == "ultron") "" else prompt
             )
-        } catch (_: Exception) {
         }
-
-        val popupIntent = Intent(this, HackerPopupActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            putExtra(EXTRA_WAKE_PROMPT, prompt)
-        }
-
         try {
-            startActivity(popupIntent)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(overlayIntent)
+            } else {
+                startService(overlayIntent)
+            }
         } catch (_: Exception) {
+            isPaused = false
+            if (isRunning) scheduleRestart(2000L)
         }
-
-        val fullScreenPending = PendingIntent.getActivity(
-            this,
-            POPUP_NOTIF_ID,
-            popupIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val notif = NotificationCompat.Builder(this, POPUP_CHANNEL_ID)
-            .setContentTitle("ULTRON AI Activated")
-            .setContentText("Tap to open live hacker HUD")
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setFullScreenIntent(fullScreenPending, true)
-            .setContentIntent(fullScreenPending)
-            .setAutoCancel(true)
-            .build()
-
-        val manager = getSystemService(NotificationManager::class.java)
-        manager?.notify(POPUP_NOTIF_ID, notif)
     }
 
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
-            updateNotification("Listening for \"Ultron\"...")
+            if (!isPaused) updateNotification("Listening for \"Ultron\"...")
         }
 
         override fun onBeginningOfSpeech() {}
@@ -184,20 +176,21 @@ const val ACTION_RESUME = "com.ultron.ai.action.RESUME_WAKE"
         override fun onError(error: Int) {
             isListening = false
             stopWakeListening()
+            if (isPaused) return
             val delay = when (error) {
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 6000L
                 SpeechRecognizer.ERROR_NO_MATCH,
                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 4000L
                 else -> 5000L
             }
-            if (!isPaused) scheduleRestart(delay)
+            scheduleRestart(delay)
         }
 
         override fun onResults(results: Bundle?) {
             isListening = false
             val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             handleWakePhrase(matches?.firstOrNull())
-            scheduleRestart(2500L)
+            if (!isPaused) scheduleRestart(2500L)
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
@@ -212,7 +205,7 @@ const val ACTION_RESUME = "com.ultron.ai.action.RESUME_WAKE"
         if (!isRunning || isPaused) return
         mainHandler.removeCallbacksAndMessages(null)
         mainHandler.postDelayed({
-            if (isRunning) startWakeListening()
+            if (isRunning && !isPaused) startWakeListening()
         }, delayMs)
     }
 
@@ -264,6 +257,7 @@ const val ACTION_RESUME = "com.ultron.ai.action.RESUME_WAKE"
             )
         }
     }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
         if (UltronPrefs.isWakeEnabled(this)) {
             val restartIntent = Intent(this, UltronWakeService::class.java).apply {
